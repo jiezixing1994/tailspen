@@ -20,8 +20,8 @@ The hooks only read and write inside `brain/`. Nothing here uses the network.
 - The index hook works from inside `brain/`. The original used the project path as a search pattern, so a folder name with characters such as `[` emptied the index. It also stopped with an error when `brain/` had no subfolders.
 - The start hook also runs after a clear or a compaction, when the list would otherwise be lost.
 - `/plan` and `/review` no longer look for and install other skills. Z approves installs first.
-- `/meditate` asks Z before touching `CLAUDE.md` or Claude's own memory files, which git cannot restore.
-- `/ruminate` reads and writes UTF-8, so it does not fail on Windows, and keeps extracted conversations outside the repository.
+- `/meditate` asks Z before touching `CLAUDE.md`, or Claude's own memory files (which git cannot restore).
+- `/ruminate` reads and writes UTF-8, so it does not fail on Windows' default text encoding, and keeps extracted conversations outside the repository.
 - Added: the "Which rules win" section in `CLAUDE.md`, `brain/.gitignore`, and `.claude/.gitattributes` (keeps Unix line endings in the scripts).
 
 ## Good to know
