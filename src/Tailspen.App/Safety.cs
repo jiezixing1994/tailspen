@@ -28,6 +28,10 @@ internal static class Log
 internal static class Watchdog
 {
     private const int AllowedMisses = 5; // seconds
+    private static volatile bool _stopped;
+
+    /// <summary>For the last message before closing: Windows may show it without letting our interface run.</summary>
+    public static void Stop() => _stopped = true;
 
     public static void Start(Dispatcher dispatcher)
     {
@@ -35,9 +39,10 @@ internal static class Watchdog
         var thread = new Thread(() =>
         {
             // Counts checks, not clock time, so waking from sleep does not look like a hang.
-            while (true)
+            while (!_stopped)
             {
                 Thread.Sleep(1000);
+                if (_stopped) return;
                 if (Interlocked.Increment(ref misses) > AllowedMisses)
                 {
                     Log.Write("The interface stopped responding. Closing.");

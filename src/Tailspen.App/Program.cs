@@ -22,6 +22,7 @@ internal static class Program
         }
         catch (Exception e)
         {
+            Watchdog.Stop();
             Log.Write("Could not run: " + e);
             // Our windows can cover every monitor. Take them away first, or the message would be out of reach behind them.
             if (Application.Current is { } app)
@@ -82,7 +83,12 @@ internal static class Program
         menu.Items.Add("Show or hide the toolbar", null, (_, _) => controller.Run(Command.GhostMode));
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         menu.Items.Add("Run self-check...", null, async (_, _) => await CheckFromMenu(controller, toolbar));
-        menu.Items.Add("Quit", null, (_, _) => { controller.PrepareToQuit(); app.Shutdown(); });
+        menu.Items.Add("Quit", null, (_, _) =>
+        {
+            if (!controller.PrepareToQuit())
+                MessageBox.Show($"The last lesson picture could not be saved in {controller.Settings.RecapFolder}.", "tailspen");
+            app.Shutdown();
+        });
         app.SessionEnding += (_, _) => controller.PrepareToQuit();
         tray.ContextMenuStrip = menu;
 

@@ -34,11 +34,30 @@ internal sealed class SettingsWindow : Window
         Content = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         PreviewKeyDown += OnKey;
         Deactivated += (_, _) => StopListening();
-        Closed += (_, _) => StopListening();
+        Closed += (_, _) => { StopListening(); _app.Refreshed -= OnRefreshed; };
+        _app.Refreshed += OnRefreshed;
         Build();
     }
 
+    private CheckBox? _vertical;
     private Settings S => _app.Settings;
+
+    /// <summary>The toolbar can also be turned by dragging it while this window is open.</summary>
+    private void OnRefreshed()
+    {
+        if (_vertical is not null) _vertical.IsChecked = S.IsDockUpright;
+    }
+
+    private void TurnToolbar(bool upright)
+    {
+        InkPoint? middle = null;
+        if (S is { DockX: { } x, DockY: { } y })
+        {
+            Int32Rect m = Screens.At((int)x, (int)y);
+            middle = new(m.X + m.Width / 2.0, m.Y + m.Height / 2.0);
+        }
+        S.TurnDock(upright, middle);
+    }
 
     private void Build()
     {
@@ -50,7 +69,7 @@ internal sealed class SettingsWindow : Window
         Switch("Start with Windows", S.StartWithWindows, on => { S.StartWithWindows = on; Autostart.Set(on); });
         Switch("Mouse wheel changes size while drawing", S.WheelChangesSize, on => S.WheelChangesSize = on);
         Switch("Show a short note by the cursor", S.ShowHints, on => S.ShowHints = on);
-        Switch("Vertical toolbar", S.IsDockUpright, S.TurnDock);
+        _vertical = Switch("Vertical toolbar", S.IsDockUpright, TurnToolbar);
         Switch("Tuck the toolbar away at the screen edge", S.TuckToolbar, on => S.TuckToolbar = on);
         Switch("Ghost Mode: no toolbar, hotkeys only", S.GhostMode, on => S.GhostMode = on);
         Switch("Bright ring around the mouse", S.Halo, on => S.Halo = on);
@@ -102,11 +121,12 @@ internal sealed class SettingsWindow : Window
         _page.Children.Add(text);
     }
 
-    private void Switch(string name, bool on, Action<bool> changed)
+    private CheckBox Switch(string name, bool on, Action<bool> changed)
     {
         var box = new CheckBox { Content = Theme.Text(name), IsChecked = on, Margin = new Thickness(0, 6, 0, 6) };
         box.Click += (_, _) => { changed(box.IsChecked == true); _app.ApplySettings(); };
         _page.Children.Add(box);
+        return box;
     }
 
     private void Swatches(string? name, IReadOnlyList<uint> colors, Action<int, uint> changed)

@@ -58,14 +58,15 @@ public sealed class Settings
     public bool IsDockUpright => Dock?.IsUpright() ?? DockUpright;
 
     /// <summary>Turns the toolbar. At an edge it moves to a matching one.</summary>
-    public void TurnDock(bool upright)
+    /// <param name="middle">The middle of the monitor the toolbar is on, so it stays on that monitor.</param>
+    public void TurnDock(bool upright, InkPoint? middle)
     {
         if (upright == IsDockUpright) return;
         if (Dock is null) DockUpright = upright;
         else
         {
             Dock = upright ? DockEdge.Left : DockEdge.Top;
-            DockAt(null);
+            DockAt(middle);
         }
     }
 

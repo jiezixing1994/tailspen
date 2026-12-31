@@ -178,6 +178,7 @@ internal sealed class Toolbar : FloatingWindow
     private void Shape(DockEdge back, double fit)
     {
         if (_shaped == (back, fit)) return;
+        if (IsTucked && _shaped?.Back != back) Untuck(); // show where it went
         _shaped = (back, fit);
         GrowNear(null);
         bool upright = back.IsUpright();
@@ -326,8 +327,9 @@ internal sealed class Toolbar : FloatingWindow
             DockEdge.Left => (p.X, p.Y - ActualHeight / 2),
             _ => (ActualWidth - p.X, p.Y - ActualHeight / 2),
         };
-        // Beside a taskbar there is no edge to push the mouse against, so the line itself has to be easy to hit.
-        double reach = Screens.Free(m) == new Area(m.X, m.Y, m.Width, m.Height) ? 3 : 9;
+        // Beside a taskbar or another monitor nothing stops the mouse, so the whole line has to react.
+        bool wall = Screens.Free(m) == new Area(m.X, m.Y, m.Width, m.Height) && !Screens.HasNeighbor(m, shape.Back);
+        double reach = wall ? 3 : 9;
         if (depth >= 0 && depth <= reach && Math.Abs(along) < RevealLength / 2) Untuck();
     }
 

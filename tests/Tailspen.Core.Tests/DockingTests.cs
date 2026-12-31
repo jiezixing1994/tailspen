@@ -51,7 +51,7 @@ public class DockingTests
     public void The_switch_turns_the_toolbar(DockEdge? from, bool upright, DockEdge? to)
     {
         var settings = new Settings { Dock = from };
-        settings.TurnDock(upright);
+        settings.TurnDock(upright, new(2880, 500));
         Assert.Equal(to, settings.Dock);
         Assert.Equal(upright, settings.IsDockUpright);
     }

@@ -25,7 +25,7 @@ internal sealed class Controller : IDisposable
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly DispatcherTimer _boardWatch = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly SettingsFile _file;
-    private readonly List<Task> _recaps = [];
+    private readonly List<Task<bool>> _recaps = [];
 
     private List<ScreenWindow> _live = [];
     private List<ScreenWindow> _frozen = [];
@@ -375,20 +375,23 @@ internal sealed class Controller : IDisposable
         foreach (ScreenWindow w in windows.Where(w => w.Ink.HasMarks))
             _recaps.Add(Save(Pictures.SaveAsync(w.Ink.ToImage(), folder, DateTime.Now.ToString("HH-mm-ss"))));
 
-        async Task Save(Task<string?> picture)
+        async Task<bool> Save(Task<string?> picture)
         {
             // Not resumed on the interface thread, because quitting waits there for this.
-            if (await picture.ConfigureAwait(false) is null)
-                _ = _dispatcher.BeginInvoke(() => Problem?.Invoke($"A lesson picture could not be saved in {folder}. Check the folder in Settings."));
+            if (await picture.ConfigureAwait(false) is not null) return true;
+            _ = _dispatcher.BeginInvoke(() => Problem?.Invoke($"A lesson picture could not be saved in {folder}. Check the folder in Settings."));
+            return false;
         }
     }
 
     /// <summary>Call before the windows close: keeps the lesson picture of a screen that is still frozen, and the settings.</summary>
-    public void PrepareToQuit()
+    /// <returns>False if a picture could not be saved.</returns>
+    public bool PrepareToQuit()
     {
         BackToLive();
         if (_save.IsEnabled) SaveNow();
-        Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(4)); // the watchdog ends a longer wait
+        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(4)); // the watchdog ends a longer wait
+        return finished && _recaps.All(r => r.Result);
     }
 
     // --- Screenshots
@@ -455,15 +458,15 @@ internal sealed class Controller : IDisposable
 
         // Until the still is on screen the live windows act for it, so no click slips through to the app.
         bool standIn = Session.Surface == Surface.Frozen && !FrozenVisible;
-        bool drawLive = standIn || Session.Surface == Surface.Live && Session.IsDrawing;
-        if (drawLive && !_drawingLive)
+        bool drawLive = Session.Surface == Surface.Live && Session.IsDrawing;
+        if (drawLive && !_drawingLive) // not when standing in, or the sheet would end up above the still
         {
             // An always-on-top player opened later would otherwise cover the ink.
             foreach (ScreenWindow w in _live) w.Raise();
             RaiseFloating();
         }
         _drawingLive = drawLive;
-        foreach (ScreenWindow w in _live) w.SetDrawing(drawLive);
+        foreach (ScreenWindow w in _live) w.SetDrawing(drawLive || standIn);
         Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
         Show(_frozen, Session.FrozenInk);
         Show(_board, Session.BoardInk);

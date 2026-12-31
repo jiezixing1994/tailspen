@@ -31,6 +31,15 @@ internal static class Screens
         return new(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
     }
 
+    /// <summary>True if the mouse can cross this side of a monitor onto another one.</summary>
+    public static bool HasNeighbor(Int32Rect m, DockEdge side) => All().Any(o => o != m && (side switch
+    {
+        DockEdge.Left => o.X + o.Width == m.X, DockEdge.Right => o.X == m.X + m.Width, _ => o.X < m.X + m.Width && o.X + o.Width > m.X,
+    }) && (side switch
+    {
+        DockEdge.Top => o.Y + o.Height == m.Y, DockEdge.Bottom => o.Y == m.Y + m.Height, _ => o.Y < m.Y + m.Height && o.Y + o.Height > m.Y,
+    }));
+
     public static (int X, int Y) Mouse => Native.GetCursorPos(out Native.POINT p) ? (p.X, p.Y) : (0, 0);
 
     /// <summary>The monitor that holds a point, or the first one.</summary>
