@@ -18,7 +18,7 @@ The surface is Live, Frozen or Board. On Live the input mode is Pointer (mouse g
 | Draw key up, quick and mouse unused | was Pointer: Latched. Was drawing: Pointer | ignored | ignored |
 | Draw key up, otherwise | Pointer | ignored | ignored |
 | Freeze key | Frozen; live ink moves across and stops fading | Live | one step back |
-| Board key | Board; live ink is hidden and its clock stops | Board; still kept underneath | same color: one step back. Other color: switches |
+| Board key | Board; live ink is covered on the board's monitor and its clock stops | Board; still kept underneath | same color: one step back. Other color: switches |
 | Esc or cursor button | Pointer | Live; the still is dropped | what the board covered |
 | Monitor change, lock, sleep | Pointer | Live | Live |
 
@@ -46,13 +46,15 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking.
 - `tailspen.exe --self-check REPORT [PICTURES]`: the real program with real input and screen pixels, against a second process that stands in for the player. It ends by listing what it does not cover.
 
-It can also run on Linux under Wine 9 as a normal user, with a compositor, but some checks fail there:
+It can also run on Linux under Wine 9 as a normal user, with a compositor. First turn off 3D drawing in Wine, in the registry: `HKCU\Software\Microsoft\Avalon.Graphics`, `DisableHWAcceleration` = 1 (DWORD). With it on, Wine's 3D layer now and then turns the drawing sheet solid black, or deadlocks inside Linux's display library while the screen is copied. Neither happened in 206 freezes with it off.
 
-- Wine does not report the state of simulated keys, so releasing and tapping the draw key fail, and "clicks go through ink" with them. Both work there with real key events, sent with `xdotool`.
-- The whole screen turns black for a moment when live ink changes. A freeze or a check can catch that, so the checks on frozen pictures and boards fail from run to run.
-- Quitting hangs until the watchdog ends it.
+Three checks fail there: "releasing the key", "tapping" and "clicks go through ink". Wine does not report the state of simulated keys. Releasing, tapping and clicking through work there with real key events, sent with `xdotool`. Quitting also hangs until the watchdog ends it, and windows can take a second or more to close.
 
-Wait for a frame with `FramesAsync` only as written: work that goes on inside WPF's rendering event opens blank windows.
+Wine accepts the call that hides our windows from the screen copy (cloaking) but ignores it. So only the wait below keeps live ink out of a frozen picture there.
+
+### Waiting for a frame
+
+Use `FramesAsync`, for two reasons. WPF raises its rendering event several times for one frame, so counting events returned after 1 to 8 ms, before the ink had left the screen, and marks were baked into the frozen picture. And work that goes on inside that event opens blank windows.
 
 ## Not proven yet
 

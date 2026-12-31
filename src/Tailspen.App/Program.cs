@@ -22,11 +22,11 @@ internal static class Program
         }
         catch (Exception e)
         {
-            Watchdog.Stop();
             Log.Write("Could not run: " + e);
             // Our windows can cover every monitor. Take them away first, or the message would be out of reach behind them.
             if (Application.Current is { } app)
                 foreach (Window w in app.Windows) w.Hide();
+            Watchdog.Stop(); // only now: hiding a window can hang too, and then it has to end us
             MessageBox.Show($"tailspen has to close because of an error:\n\n{e.Message}\n\nDetails are in {Log.Folder}", "tailspen",
                 MessageBoxButton.OK, MessageBoxImage.Error, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly); // shown above everything
             return 3;

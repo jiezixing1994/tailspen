@@ -289,7 +289,7 @@ internal sealed class SelfCheck
         Check("the whiteboard opens", Soon(() => _app.Session.Surface == Surface.Board && IsNearWhite(PixelAt(X(0.5), Y(-0.15)))));
         PressWith(0x30, shift: true);
         Settle();
-        Check("the blackboard opens", PixelAt(X(0.5), Y(0.5)) >> 16 < 40, Describe(0.5, 0.5));
+        Check("the blackboard opens", Soon(() => PixelAt(X(0.5), Y(0.5)) >> 16 < 40), Describe(0.5, 0.5));
         Press(EscScan);
         Check("Esc closes the board", Ui(() => _app.Session.Surface) == Surface.Live && IsWhite(0.5, 0.5), Describe(0.5, 0.5));
         Ui(() => { _app.Tools.Select(Tool.Pen); return 0; });

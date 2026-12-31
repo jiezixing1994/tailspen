@@ -15,6 +15,9 @@ namespace Tailspen.App;
 /// </summary>
 internal sealed class Controller : IDisposable
 {
+    /// <summary>One frame at 60 Hz, rounded up.</summary>
+    private const int FrameMs = 17;
+
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Hotkeys _hotkeys = new();
     private readonly MediaPauser _media = new();
@@ -37,6 +40,7 @@ internal sealed class Controller : IDisposable
     private bool _keysSuspended;
     private bool _temporarySettings;
     private bool _drawingLive;
+    private int _leaveRequests; // Esc, lock and the like, so a freeze under way can tell it was called off
 
     /// <summary>A problem the user should know about.</summary>
     public event Action<string>? Problem;
@@ -138,6 +142,7 @@ internal sealed class Controller : IDisposable
     /// <summary>Esc and the toolbar's cursor button: one step back toward the live screen.</summary>
     public void StopDrawing()
     {
+        _leaveRequests++;
         _editor?.Finish(keep: true);
         Session.Escape(Now);
     }
@@ -145,6 +150,7 @@ internal sealed class Controller : IDisposable
     /// <summary>All the way back, for windows such as Settings that a frozen screen or board would cover.</summary>
     public void BackToLive()
     {
+        _leaveRequests++;
         _editor?.Finish(keep: true);
         Session.EnvironmentChanged(Now);
     }
@@ -320,7 +326,13 @@ internal sealed class Controller : IDisposable
             // Take our ink off the live screen and let that reach the monitor, or it would end up inside the picture.
             bool hadInk = Session.LiveInk.Strokes.Count > 0 || Session.ActiveStroke is not null;
             Sync();
-            if (hadInk) await FramesAsync(2);
+            if (hadInk)
+            {
+                int asked = _leaveRequests;
+                await FramesAsync(3);
+                // The user or Windows may have changed the plan during those frames.
+                if (asked != _leaveRequests || Session.Surface != Surface.Live || _picker is not null || Session.TypingAt is not null) return;
+            }
             List<ScreenWindow> windows = [.. CaptureScreens(withInk: false).Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
             _frozen = windows;
             foreach (ScreenWindow w in windows) w.ShowCloaked(true);
@@ -610,17 +622,27 @@ internal sealed class Controller : IDisposable
         ScreensReset?.Invoke();
     });
 
+    /// <summary>
+    /// Waits until that many frames have really been drawn. WPF can raise Rendering several times within a millisecond
+    /// for a single frame, so counting events alone returns before anything has reached the screen.
+    /// </summary>
     private static async Task FramesAsync(int count)
     {
-        for (int i = 0; i < count; i++)
+        // Go on after the frame, not in the middle of it: windows opened while WPF draws come out blank.
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = Stopwatch.StartNew();
+        TimeSpan last = TimeSpan.MinValue;
+        int seen = 0;
+        void OnFrame(object? s, EventArgs e)
         {
-            // Go on after the frame, not in the middle of it: windows opened while WPF draws come out blank.
-            var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void OnFrame(object? s, EventArgs e) => frame.TrySetResult();
-            CompositionTarget.Rendering += OnFrame;
-            await frame.Task;
-            CompositionTarget.Rendering -= OnFrame;
+            TimeSpan time = ((RenderingEventArgs)e).RenderingTime;
+            if (time != last) seen++;
+            last = time;
+            if (seen >= count && clock.ElapsedMilliseconds >= count * FrameMs) done.TrySetResult();
         }
+        CompositionTarget.Rendering += OnFrame;
+        try { await done.Task; }
+        finally { CompositionTarget.Rendering -= OnFrame; }
     }
 
     public void Dispose()

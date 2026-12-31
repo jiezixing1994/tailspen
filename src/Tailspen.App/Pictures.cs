@@ -21,7 +21,7 @@ internal static class Pictures
             png.Save(file);
             return file.Name;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception e) // every kind: a full disk reaches us from the PNG encoder as a COMException
         {
             Log.Write("Could not save a picture: " + e);
             return null;
