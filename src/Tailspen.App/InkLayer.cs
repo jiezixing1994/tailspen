@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,26 +10,39 @@ namespace Tailspen.App;
 internal sealed class InkLayer : FrameworkElement
 {
     /// <summary>
-    /// Windows sends the mouse straight through fully transparent pixels. This is the least visible
-    /// fill that still catches it.
+    /// Windows sends the mouse straight through fully transparent pixels, so the live screen has the least
+    /// visible fill that still catches it. It is always there: painting it only when drawing starts would
+    /// let a quick first click slip through. Whether clicks go through is decided by the window style.
     /// </summary>
-    private static readonly Brush MouseCatcher = Frozen(new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)));
+    public static readonly Brush MouseCatcher = Theme.Frozen(new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)));
+
+    private static readonly Typeface TextFace = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    private static readonly Brush EdgeBrush = Theme.Frozen(new SolidColorBrush(Color.FromRgb(20, 21, 30)));
+
+    /// <summary>A thin dark edge keeps bright lines readable on a bright map.</summary>
+    private const double EdgeWidth = 1;
 
     private readonly ContainerVisual _root = new();
+    private readonly ContainerVisual _marks = new();
+    private readonly DrawingVisual _overlay = new(); // eraser ring or screenshot selection
     private readonly Dictionary<Stroke, StrokeVisual> _visuals = [];
     private readonly Int32Rect _monitor;
+    private readonly Brush _fill;
     private readonly BitmapSource? _picture;
     private double _scale = 1;
-    private bool _catchMouse;
 
-    /// <param name="picture">The still to draw on, or null for the live screen.</param>
-    public InkLayer(Int32Rect monitor, BitmapSource? picture)
+    public InkLayer(Int32Rect monitor, Brush fill, BitmapSource? picture)
     {
         _monitor = monitor;
+        _fill = fill;
         _picture = picture;
+        _root.Children.Add(_marks);
+        _root.Children.Add(_overlay);
         AddVisualChild(_root);
         SetScale(1);
     }
+
+    public bool HasMarks => _visuals.Count > 0;
 
     protected override int VisualChildrenCount => 1;
     protected override Visual GetVisualChild(int index) => _root;
@@ -41,23 +55,23 @@ internal sealed class InkLayer : FrameworkElement
         InvalidateVisual();
     }
 
-    public bool CatchMouse
-    {
-        set
-        {
-            if (_catchMouse == value) return;
-            _catchMouse = value;
-            InvalidateVisual();
-        }
-    }
-
     public InkPoint ToScreen(Point p) => new(_monitor.X + p.X * _scale, _monitor.Y + p.Y * _scale);
 
     protected override void OnRender(DrawingContext dc)
     {
         var area = new Rect(0, 0, _monitor.Width / _scale, _monitor.Height / _scale);
         if (_picture is not null) dc.DrawImage(_picture, area);
-        else if (_catchMouse) dc.DrawRectangle(MouseCatcher, null, area);
+        else dc.DrawRectangle(_fill, null, area);
+    }
+
+    /// <summary>The picture with its marks, at full resolution.</summary>
+    public BitmapSource ToImage()
+    {
+        _overlay.RenderOpen().Close();
+        var image = new RenderTargetBitmap(_monitor.Width, _monitor.Height, 96 * _scale, 96 * _scale, PixelFormats.Pbgra32);
+        image.Render(this);
+        image.Freeze();
+        return image;
     }
 
     /// <summary>Makes the picture match the given marks. Only what changed is redrawn.</summary>
@@ -67,7 +81,7 @@ internal sealed class InkLayer : FrameworkElement
         if (active is not null) wanted.Add(active);
         foreach (Stroke gone in _visuals.Keys.Where(s => !wanted.Contains(s)).ToArray())
         {
-            _root.Children.Remove(_visuals[gone]);
+            _marks.Children.Remove(_visuals[gone]);
             _visuals.Remove(gone);
         }
         foreach (Stroke s in wanted.OrderBy(s => s.Id))
@@ -79,9 +93,9 @@ internal sealed class InkLayer : FrameworkElement
             }
             visual = new StrokeVisual(s);
             visual.Update();
-            _visuals.Add(s, visual);
             int index = _visuals.Keys.Count(k => k.Id < s.Id);
-            _root.Children.Insert(index, visual);
+            _visuals.Add(s, visual);
+            _marks.Children.Insert(index, visual);
         }
     }
 
@@ -94,60 +108,137 @@ internal sealed class InkLayer : FrameworkElement
     {
         foreach ((Stroke stroke, StrokeVisual visual) in _visuals)
         {
-            double opacity = stroke.Opacity(now);
+            double opacity = stroke.Fade(now) * stroke.Style.Opacity;
             if (visual.Opacity != opacity) visual.Opacity = opacity;
         }
     }
 
-    private static T Frozen<T>(T freezable) where T : Freezable
+    /// <summary>Shows how wide the eraser or brush is. Null hides it.</summary>
+    public void ShowRing(InkPoint? at, double size)
     {
-        freezable.Freeze();
-        return freezable;
+        using DrawingContext dc = _overlay.RenderOpen();
+        if (at is not { } p) return;
+        dc.DrawEllipse(null, new Pen(EdgeBrush, 3), new(p.X, p.Y), size / 2, size / 2);
+        dc.DrawEllipse(null, new Pen(Brushes.White, 1.2), new(p.X, p.Y), size / 2, size / 2);
     }
 
+    /// <summary>Screenshot: dims everything outside the chosen area.</summary>
+    public void ShowSelection(Rect? area)
+    {
+        using DrawingContext dc = _overlay.RenderOpen();
+        var all = new RectangleGeometry(new Rect(_monitor.X, _monitor.Y, _monitor.Width, _monitor.Height));
+        var dim = new SolidColorBrush(Color.FromArgb(120, 6, 7, 8));
+        if (area is not { } r)
+        {
+            dc.DrawGeometry(dim, null, all);
+            return;
+        }
+        dc.DrawGeometry(dim, null, new CombinedGeometry(GeometryCombineMode.Exclude, all, new RectangleGeometry(r)));
+        dc.DrawRectangle(null, new Pen(Brushes.White, 1.5), r);
+    }
+
+    public static FormattedText Layout(string text, double size, Brush brush) =>
+        new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, TextFace, size, brush, 1);
+
     /// <summary>
-    /// One mark as a smooth curve. A growing mark is split into finished pieces that are never redrawn
-    /// and a short tail that is, so a long mark costs no more per mouse movement than a short one.
+    /// One mark. A growing freehand mark is split into finished pieces that are never redrawn and a short
+    /// tail that is, so a long mark costs no more per mouse movement than a short one.
     /// </summary>
     private sealed class StrokeVisual : ContainerVisual
     {
         private const int PiecePoints = 32;
 
         private readonly Stroke _stroke;
+        private readonly InkStyle _style;
+        private readonly Brush _brush;
         private readonly Pen _pen;
-        private readonly DrawingVisual _tail = new();
+        private readonly Pen? _edge;
+        private readonly ContainerVisual _edges = new(), _inks = new(); // all edges lie below all ink
+        private readonly DrawingVisual _edgeTail = new(), _inkTail = new();
         private int _next = 1; // first point that is not part of a finished piece
         private bool _done;
 
         public StrokeVisual(Stroke stroke)
         {
             _stroke = stroke;
-            uint c = stroke.Style.ColorRgb;
-            var brush = Frozen(new SolidColorBrush(Color.FromRgb((byte)(c >> 16), (byte)(c >> 8), (byte)c)));
-            _pen = Frozen(new Pen(brush, stroke.Style.Size)
-            {
-                StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round,
-            });
-            Children.Add(_tail);
+            _style = stroke.Style;
+            _brush = Theme.Ink(_style.ColorRgb);
+            _pen = MakePen(_brush, _style.Size);
+            if (_style.Opacity == 1) _edge = MakePen(EdgeBrush, _style.Size + 2 * EdgeWidth);
+            Opacity = _style.Opacity;
+            _edges.Children.Add(_edgeTail);
+            _inks.Children.Add(_inkTail);
+            Children.Add(_edges);
+            Children.Add(_inks);
         }
+
+        private Pen MakePen(Brush brush, double width) => Theme.Frozen(new Pen(brush, width)
+        {
+            StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round, DashCap = PenLineCap.Round,
+            // Dash lengths are multiples of the pen's width, so the edge's wider pen needs smaller ones to line up.
+            DashStyle = _style.Dashed ? new DashStyle([1.6 * _style.Size / width, 2.4 * _style.Size / width], 0) : DashStyles.Solid,
+        });
 
         public void Update()
         {
             if (_done) return;
-            IReadOnlyList<InkPoint> p = _stroke.Points;
-            while (p.Count - 1 - _next >= PiecePoints)
-            {
-                var piece = new DrawingVisual();
-                Draw(piece, p, _next, _next + PiecePoints, toEnd: false);
-                Children.Insert(Children.Count - 1, piece);
-                _next += PiecePoints;
-            }
-            Draw(_tail, p, _next, p.Count - 1, toEnd: true);
+            if (_style.Tool == Tool.Text) DrawText();
+            else if (_style.Tool == Tool.Step) DrawStep();
+            else if (_style.Tool.IsFreehand()) DrawFreehand();
+            else Paint(_edgeTail, _inkTail, Shape(), TipOf(At(_stroke.Points[0])));
             _done = _stroke.IsFinished;
         }
 
+        private void DrawFreehand()
+        {
+            IReadOnlyList<InkPoint> p = _stroke.Points;
+            // A click without movement has no length, and WPF draws nothing for it. Make it a dot.
+            if (_stroke.Tip == p[0] && p.All(q => q == p[0]))
+            {
+                Dot(_edgeTail, _edge, At(p[0]));
+                Dot(_inkTail, _pen, At(p[0]));
+                return;
+            }
+            // Dashes would restart in every piece, so a dashed line is always drawn whole.
+            while (!_style.Dashed && p.Count - 1 - _next >= PiecePoints)
+            {
+                DrawingVisual edge = new(), ink = new();
+                Paint(edge, ink, Curve(p, _next, _next + PiecePoints, toEnd: false), null);
+                _edges.Children.Insert(_edges.Children.Count - 1, edge);
+                _inks.Children.Insert(_inks.Children.Count - 1, ink);
+                _next += PiecePoints;
+            }
+            Paint(_edgeTail, _inkTail, Curve(p, _next, p.Count - 1, toEnd: true), _style.Tip == LineTip.None ? null : TipOf(Before(p)));
+        }
+
+        private void Paint(DrawingVisual edge, DrawingVisual ink, Geometry line, (Geometry Shape, bool Filled)? tip)
+        {
+            using (DrawingContext dc = edge.RenderOpen())
+            {
+                if (_edge is not null)
+                {
+                    dc.DrawGeometry(null, _edge, line);
+                    if (tip is { } t) dc.DrawGeometry(t.Filled ? EdgeBrush : null, Solid(EdgeBrush, _style.Size + 2 * EdgeWidth), t.Shape);
+                }
+            }
+            using (DrawingContext dc = ink.RenderOpen())
+            {
+                dc.DrawGeometry(null, _pen, line);
+                if (tip is { } t) dc.DrawGeometry(t.Filled ? _brush : null, Solid(_brush, _style.Size), t.Shape);
+            }
+        }
+
+        private static Pen Solid(Brush brush, double width) =>
+            new(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+
+        private static void Dot(DrawingVisual target, Pen? pen, Point at)
+        {
+            using DrawingContext dc = target.RenderOpen();
+            if (pen is not null) dc.DrawEllipse(pen.Brush, null, at, pen.Thickness / 2, pen.Thickness / 2);
+        }
+
         /// <summary>Curves through points [from, to): each point bends the line between the midpoints beside it.</summary>
-        private void Draw(DrawingVisual target, IReadOnlyList<InkPoint> p, int from, int to, bool toEnd)
+        private StreamGeometry Curve(IReadOnlyList<InkPoint> p, int from, int to, bool toEnd)
         {
             var shape = new StreamGeometry();
             using (StreamGeometryContext g = shape.Open())
@@ -162,12 +253,99 @@ internal sealed class InkLayer : FrameworkElement
                 }
             }
             shape.Freeze();
-            using DrawingContext dc = target.RenderOpen();
-            // A click without movement has no length, and WPF draws nothing for it. Make it a dot.
-            if (p.Count == 1 && p[0] == _stroke.Tip || _stroke.IsFinished && p.All(q => q == p[0]))
-                dc.DrawEllipse(_pen.Brush, null, At(p[0]), _pen.Thickness / 2, _pen.Thickness / 2);
-            else
-                dc.DrawGeometry(null, _pen, shape);
+            return shape;
+        }
+
+        private Geometry Shape()
+        {
+            Point a = At(_stroke.Points[0]), b = At(_stroke.Tip);
+            return Theme.Frozen<Geometry>(_style.Tool switch
+            {
+                Tool.Box => new RectangleGeometry(new Rect(a, b)),
+                Tool.Ellipse => new EllipseGeometry(new Rect(a, b)),
+                _ => new LineGeometry(a, b),
+            });
+        }
+
+        /// <summary>Where the line came from, far enough back that a wobble at the end does not twist the tip.</summary>
+        private Point Before(IReadOnlyList<InkPoint> p)
+        {
+            double back = TipLength;
+            for (int i = p.Count - 1; i >= 0; i--)
+                if (p[i].DistanceTo(_stroke.Tip) >= back) return At(p[i]);
+            return At(p[0]);
+        }
+
+        private double TipLength => 8 + _style.Size * 2.2;
+
+        /// <param name="from">The tip points away from here.</param>
+        private (Geometry, bool)? TipOf(Point from)
+        {
+            Point end = At(_stroke.Tip);
+            Vector along = end - from;
+            if (_style.Tip == LineTip.None || along.Length < 1) return null;
+            along.Normalize();
+            double length = TipLength;
+            switch (_style.Tip)
+            {
+                case LineTip.Dot:
+                    return (Theme.Frozen(new EllipseGeometry(end, length * 0.35, length * 0.35)), true);
+                case LineTip.Bar:
+                    Vector side = new Vector(-along.Y, along.X) * length * 0.6;
+                    return (Theme.Frozen(new LineGeometry(end - side, end + side)), false);
+                case LineTip.OpenArrow:
+                    return (Head(end, along, length, closed: false), false);
+                case LineTip.DoubleArrow:
+                    var both = new GeometryGroup { FillRule = FillRule.Nonzero };
+                    both.Children.Add(Head(end, along, length, closed: true));
+                    both.Children.Add(Head(At(_stroke.Points[0]), StartDirection(), length, closed: true));
+                    return (Theme.Frozen(both), true);
+                default:
+                    return (Head(end, along, length, closed: true), true);
+            }
+        }
+
+        private Vector StartDirection()
+        {
+            InkPoint start = _stroke.Points[0];
+            InkPoint next = _stroke.Points.FirstOrDefault(q => q.DistanceTo(start) >= TipLength, _stroke.Tip);
+            Vector v = At(start) - At(next);
+            if (v.Length > 0) v.Normalize();
+            return v;
+        }
+
+        private static StreamGeometry Head(Point end, Vector along, double length, bool closed)
+        {
+            var across = new Vector(-along.Y, along.X);
+            var shape = new StreamGeometry();
+            using (StreamGeometryContext g = shape.Open())
+            {
+                g.BeginFigure(end - along * length + across * length * 0.55, closed, closed);
+                g.LineTo(end, true, true);
+                g.LineTo(end - along * length - across * length * 0.55, true, true);
+            }
+            shape.Freeze();
+            return shape;
+        }
+
+        private void DrawText()
+        {
+            FormattedText text = Layout(_stroke.Text!, _style.Size, _brush);
+            Geometry outline = text.BuildGeometry(At(_stroke.Points[0]));
+            using (DrawingContext dc = _edgeTail.RenderOpen()) dc.DrawGeometry(null, Solid(EdgeBrush, 3), outline);
+            using (DrawingContext dc = _inkTail.RenderOpen()) dc.DrawGeometry(_brush, null, outline);
+        }
+
+        private void DrawStep()
+        {
+            Point center = At(_stroke.Points[0]);
+            double r = _style.Size / 2;
+            Color c = ((SolidColorBrush)_brush).Color;
+            bool light = c.R * 0.299 + c.G * 0.587 + c.B * 0.114 > 150;
+            using DrawingContext dc = _inkTail.RenderOpen();
+            dc.DrawEllipse(_brush, new Pen(EdgeBrush, 2), center, r, r);
+            FormattedText number = Layout(_stroke.Number.ToString(CultureInfo.InvariantCulture), r * 1.15, light ? EdgeBrush : Brushes.White);
+            dc.DrawText(number, new Point(center.X - number.Width / 2, center.Y - number.Height / 2));
         }
 
         private static Point At(InkPoint p) => new(p.X, p.Y);

@@ -15,10 +15,10 @@ public class InkSessionTests
 
     private Stroke Draw()
     {
-        _s.BeginStroke(new(0, 0), _now);
+        _s.PointerDown(new(0, 0), _now);
         Stroke s = _s.ActiveStroke!;
-        _s.ExtendStroke(new(50, 50), _now);
-        _s.EndStroke(_now);
+        _s.PointerMove(new(50, 50), _now);
+        _s.PointerUp(_now);
         return s;
     }
 
@@ -44,7 +44,7 @@ public class InkSessionTests
     [Fact] public void Escape_stops_drawing() { Tap(); _s.Escape(_now); Expect(Surface.Live, InputMode.Pointer); }
     [Fact] public void Freeze_while_latched_returns_to_pointer_not_drawing()
     {
-        Tap(); _s.Freeze(_now); _s.Unfreeze(_now);
+        Tap(); _s.Freeze(_now); _s.Escape(_now);
         Expect(Surface.Live, InputMode.Pointer);
     }
     [Fact] public void Environment_change_stops_drawing() { Tap(); _s.EnvironmentChanged(_now); Expect(Surface.Live, InputMode.Pointer); }
@@ -78,17 +78,17 @@ public class InkSessionTests
     [Fact] public void Releasing_the_key_mid_stroke_finishes_the_stroke_first()
     {
         Down();
-        _s.BeginStroke(new(0, 0), _now); Wait(500); Up();
+        _s.PointerDown(new(0, 0), _now); Wait(500); Up();
         Assert.True(_s.IsDrawing);
-        _s.EndStroke(_now);
+        _s.PointerUp(_now);
         Expect(Surface.Live, InputMode.Pointer);
         Assert.Single(_s.Document.Strokes);
     }
 
     [Fact] public void Pressing_again_mid_stroke_keeps_drawing()
     {
-        Down(); _s.BeginStroke(new(0, 0), _now); Wait(500); Up();
-        Down(); _s.EndStroke(_now);
+        Down(); _s.PointerDown(new(0, 0), _now); Wait(500); Up();
+        Down(); _s.PointerUp(_now);
         Assert.True(_s.IsDrawing);
         Wait(10); Up();
         Expect(Surface.Live, InputMode.Pointer);
@@ -96,9 +96,9 @@ public class InkSessionTests
 
     [Fact] public void Escape_mid_stroke_finishes_the_stroke_first()
     {
-        Tap(); _s.BeginStroke(new(0, 0), _now); _s.Escape(_now);
+        Tap(); _s.PointerDown(new(0, 0), _now); _s.Escape(_now);
         Assert.True(_s.IsDrawing);
-        _s.EndStroke(_now);
+        _s.PointerUp(_now);
         Expect(Surface.Live, InputMode.Pointer);
     }
 
@@ -110,7 +110,7 @@ public class InkSessionTests
 
     [Fact] public void Key_released_after_freezing_and_unfreezing_is_ignored()
     {
-        Down(); _s.Freeze(_now); _s.Unfreeze(_now); Wait(50); Up();
+        Down(); _s.Freeze(_now); _s.Escape(_now); Wait(50); Up();
         Expect(Surface.Live, InputMode.Pointer);
     }
 
@@ -118,14 +118,14 @@ public class InkSessionTests
 
     [Fact] public void Freezing_mid_stroke_keeps_the_stroke()
     {
-        Down(); _s.BeginStroke(new(0, 0), _now); _s.Freeze(_now);
+        Down(); _s.PointerDown(new(0, 0), _now); _s.Freeze(_now);
         Assert.Null(_s.ActiveStroke);
         Assert.Single(_s.Document.Strokes);
     }
 
     [Fact] public void Nothing_is_drawn_in_pointer_mode()
     {
-        _s.BeginStroke(new(0, 0), _now);
+        _s.PointerDown(new(0, 0), _now);
         Assert.Null(_s.ActiveStroke);
     }
 
@@ -134,8 +134,8 @@ public class InkSessionTests
     [Fact] public void Marks_fade_on_the_live_screen()
     {
         Tap(); Stroke s = Draw();
-        Wait(2400); Assert.Equal(1, s.Opacity(_now));
-        Wait(350); Assert.Equal(0.5, s.Opacity(_now), 3);
+        Wait(2400); Assert.Equal(1, s.Fade(_now));
+        Wait(350); Assert.Equal(0.5, s.Fade(_now), 3);
         Wait(250); _s.Tick(_now);
         Assert.Empty(_s.Document.Strokes);
     }
@@ -145,14 +145,14 @@ public class InkSessionTests
         Tap(); Draw(); Wait(1000);
         _s.Freeze(_now); Draw(); Wait(60_000); _s.Tick(_now);
         Assert.Equal(2, _s.Document.Strokes.Count);
-        Assert.All(_s.Document.Strokes, s => Assert.Equal(1, s.Opacity(_now)));
+        Assert.All(_s.Document.Strokes, s => Assert.Equal(1, s.Fade(_now)));
         Assert.False(_s.Document.HasFadingStrokes);
     }
 
     [Fact] public void A_mark_does_not_fade_while_being_drawn()
     {
-        Tap(); _s.BeginStroke(new(0, 0), _now); Wait(10_000); _s.Tick(_now);
-        Assert.Equal(1, _s.ActiveStroke!.Opacity(_now));
+        Tap(); _s.PointerDown(new(0, 0), _now); Wait(10_000); _s.Tick(_now);
+        Assert.Equal(1, _s.ActiveStroke!.Fade(_now));
     }
 
     [Fact] public void Changing_the_fade_time_affects_new_marks_only()
@@ -173,7 +173,7 @@ public class InkSessionTests
 
     [Fact] public void Frozen_marks_are_gone_after_returning_to_live()
     {
-        _s.Freeze(_now); Draw(); _s.Unfreeze(_now);
+        _s.Freeze(_now); Draw(); _s.Escape(_now);
         Assert.Empty(_s.Document.Strokes);
         _s.Freeze(_now);
         Assert.Empty(_s.Document.Strokes);
@@ -193,7 +193,7 @@ public class InkSessionTests
     {
         Tap(); Draw(); Draw(); _s.Clear(_now); Wait(20_000); _s.Tick(_now); _s.Undo(_now);
         Assert.Equal(2, _s.Document.Strokes.Count);
-        Assert.All(_s.Document.Strokes, s => Assert.Equal(1, s.Opacity(_now)));
+        Assert.All(_s.Document.Strokes, s => Assert.Equal(1, s.Fade(_now)));
     }
 
     [Fact] public void Undo_skips_marks_that_faded()

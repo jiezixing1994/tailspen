@@ -14,12 +14,20 @@ internal static partial class Native
     public const int WM_HOTKEY = 0x312;
     public const int MA_NOACTIVATE = 3;
 
+    public const uint MOD_ALT = 1;
     public const uint MOD_CONTROL = 2;
+    public const uint MOD_SHIFT = 4;
     public const uint MOD_NOREPEAT = 0x4000;
 
+    public const int VK_SHIFT = 0x10;
+
+    public static readonly nint HWND_TOP = 0;
     public static readonly nint HWND_TOPMOST = -1;
     public static readonly nint HWND_MESSAGE = -3;
-    public const uint SWP_NOACTIVATE = 0x10;
+    public const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10;
+
+    /// <summary>The window is seen on the monitor but left out of captures and shared screens. Windows 10 2004 or later.</summary>
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
 
     public const int DWMWA_CLOAK = 13;
 
@@ -104,6 +112,18 @@ internal static partial class Native
 
     [LibraryImport("user32.dll")]
     public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetForegroundWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetCursorPos(out POINT point);
 
     [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);

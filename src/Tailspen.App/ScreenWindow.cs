@@ -8,24 +8,28 @@ using Tailspen.Core;
 namespace Tailspen.App;
 
 /// <summary>
-/// Covers one monitor. With a picture it is the solid frozen screen; without one it is the transparent
-/// sheet over the live screen. It never takes keyboard focus, so the video player keeps it.
+/// Covers one monitor: a transparent sheet over the live screen, or a solid frozen picture or board. It never takes keyboard focus, so the video player keeps it.
 /// </summary>
 internal sealed class ScreenWindow : Window
 {
     private readonly Int32Rect _monitor;
     private nint _handle;
 
-    public ScreenWindow(Int32Rect monitor, BitmapSource? picture)
+    public static ScreenWindow Live(Int32Rect monitor) => new(monitor, InkLayer.MouseCatcher, null, solid: false);
+    public static ScreenWindow Still(Int32Rect monitor, BitmapSource picture) => new(monitor, Brushes.Black, picture, solid: true);
+    public static ScreenWindow Board(Int32Rect monitor, BoardColor color) =>
+        new(monitor, Theme.Ink(color == BoardColor.White ? 0xFFFFFFu : 0x101214u), null, solid: true);
+
+    private ScreenWindow(Int32Rect monitor, Brush fill, BitmapSource? picture, bool solid)
     {
         _monitor = monitor;
-        Ink = new InkLayer(monitor, picture);
+        Ink = new InkLayer(monitor, fill, picture);
         Content = Ink;
         Title = "tailspen";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = picture is null;
-        Background = picture is null ? Brushes.Transparent : Brushes.Black;
+        AllowsTransparency = !solid;
+        Background = solid ? Brushes.Black : Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
@@ -36,10 +40,14 @@ internal sealed class ScreenWindow : Window
     }
 
     public InkLayer Ink { get; }
+    public Int32Rect Monitor => _monitor;
 
     public event Action<InkPoint>? Pressed;
+    /// <summary>The mouse moved, with or without its button down.</summary>
     public event Action<InkPoint>? Moved;
     public event Action<InkPoint>? Released;
+    public event Action? MouseGone;
+    public event Action<int>? Wheel;
     /// <summary>Windows took the mouse away mid-mark, for example for a security prompt.</summary>
     public event Action? Interrupted;
 
@@ -61,7 +69,6 @@ internal sealed class ScreenWindow : Window
         nint style = Native.GetWindowLongPtr(_handle, Native.GWL_EXSTYLE);
         nint wanted = drawing ? style & ~Native.WS_EX_TRANSPARENT : style | Native.WS_EX_TRANSPARENT;
         if (wanted != style) Native.SetWindowLongPtr(_handle, Native.GWL_EXSTYLE, wanted);
-        Ink.CatchMouse = drawing;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -95,12 +102,16 @@ internal sealed class ScreenWindow : Window
     {
         CaptureMouse(); // keeps the mark going when it crosses to another monitor
         Pressed?.Invoke(Position(e));
+        e.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (IsMouseCaptured) Moved?.Invoke(Position(e));
+        Moved?.Invoke(Position(e));
     }
+
+    protected override void OnMouseLeave(MouseEventArgs e) => MouseGone?.Invoke();
+    protected override void OnMouseWheel(MouseWheelEventArgs e) => Wheel?.Invoke(Math.Sign(e.Delta));
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {

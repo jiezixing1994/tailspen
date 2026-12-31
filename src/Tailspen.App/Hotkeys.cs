@@ -1,23 +1,29 @@
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Tailspen.Core;
 
 namespace Tailspen.App;
 
-/// <summary>A key by its place on the keyboard, so the layout stays under the left hand in any language.</summary>
-/// <param name="ScanCode">The key's position. 0x29 is the key above Tab.</param>
-internal readonly record struct KeyChoice(uint ScanCode, bool Ctrl = false)
+/// <summary>Turns a key's place on the keyboard into what Windows and the user call it.</summary>
+internal static class Keyboard
 {
-    private const uint ScanCodeToVirtualKey = 1; // MAPVK_VSC_TO_VK
+    // The "extended" forms keep the arrow keys apart from the number pad.
+    private const uint VirtualKeyToScanCode = 4, ScanCodeToVirtualKey = 3;
 
-    public uint VirtualKey => Native.MapVirtualKey(ScanCode, ScanCodeToVirtualKey);
+    public static uint VirtualKey(this KeyChoice key) => Native.MapVirtualKey(key.ScanCode, ScanCodeToVirtualKey);
+    public static uint ScanCode(int virtualKey) => Native.MapVirtualKey((uint)virtualKey, VirtualKeyToScanCode);
 
-    /// <summary>The name printed on this keyboard.</summary>
-    public override unsafe string ToString()
+    public static uint Modifiers(this KeyChoice key) =>
+        (key.Ctrl ? Native.MOD_CONTROL : 0) | (key.Shift ? Native.MOD_SHIFT : 0) | (key.Alt ? Native.MOD_ALT : 0);
+
+    /// <summary>The name printed on this keyboard, such as "Ctrl + `".</summary>
+    public static unsafe string Name(this KeyChoice key)
     {
         char* buffer = stackalloc char[64];
-        int length = Native.GetKeyNameText((int)(ScanCode << 16), buffer, 64);
-        string name = length > 0 ? new string(buffer, 0, length) : $"key {ScanCode:X2}";
-        return Ctrl ? $"Ctrl + {name}" : name;
+        int place = (int)((key.ScanCode & 0xFF) << 16 | (key.ScanCode > 0xFF ? 1u << 24 : 0));
+        int length = Native.GetKeyNameText(place, buffer, 64);
+        string name = length > 0 ? new string(buffer, 0, length) : $"key {key.ScanCode:X2}";
+        return (key.Ctrl ? "Ctrl + " : "") + (key.Shift ? "Shift + " : "") + (key.Alt ? "Alt + " : "") + name;
     }
 }
 
@@ -29,10 +35,9 @@ internal sealed class Hotkeys : IDisposable
 {
     private readonly HwndSource _receiver = new(new HwndSourceParameters("tailspen hotkeys") { ParentWindow = Native.HWND_MESSAGE, WindowStyle = 0 });
     private readonly Dictionary<int, Action> _actions = [];
-    private readonly DispatcherTimer _releaseCheck = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(10) };
+    private readonly DispatcherTimer _releaseCheck = new(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(10) };
     private int _heldKey;
     private Action? _onRelease;
-    private int _nextId = 1;
 
     public Hotkeys()
     {
@@ -48,14 +53,14 @@ internal sealed class Hotkeys : IDisposable
         _releaseCheck.Tick += (_, _) => CheckRelease();
     }
 
-    /// <summary>Returns an id for <see cref="Remove"/>, or null if another app already owns the key.</summary>
-    public int? Add(KeyChoice key, Action pressed)
+    /// <summary>Returns false if another app already owns the key.</summary>
+    public bool Add(Command command, KeyChoice key, Action pressed)
     {
-        int id = _nextId++;
-        uint modifiers = Native.MOD_NOREPEAT | (key.Ctrl ? Native.MOD_CONTROL : 0);
-        if (!Native.RegisterHotKey(_receiver.Handle, id, modifiers, key.VirtualKey)) return null;
+        // The command is the id. Reusing it matters: Windows only accepts ids below 0xC000.
+        int id = (int)command + 1;
+        if (!Native.RegisterHotKey(_receiver.Handle, id, Native.MOD_NOREPEAT | key.Modifiers(), key.VirtualKey())) return false;
         _actions[id] = pressed;
-        return id;
+        return true;
     }
 
     /// <summary>
@@ -63,18 +68,23 @@ internal sealed class Hotkeys : IDisposable
     /// checked every few milliseconds until it is up. If an app running as administrator is in front,
     /// Windows hides the key and the release comes at once, so a hold acts as a tap.
     /// </summary>
-    public int? AddHold(KeyChoice key, Action pressed, Action released) => Add(key, () =>
+    public bool AddHold(Command command, KeyChoice key, Action pressed, Action released) => Add(command, key, () =>
     {
-        _heldKey = (int)key.VirtualKey;
+        _heldKey = (int)key.VirtualKey();
         _onRelease = released;
         pressed();
         _releaseCheck.Start();
     });
 
-    public void Remove(int id)
+    public void Remove(Command command)
     {
-        Native.UnregisterHotKey(_receiver.Handle, id);
-        _actions.Remove(id);
+        int id = (int)command + 1;
+        if (_actions.Remove(id)) Native.UnregisterHotKey(_receiver.Handle, id);
+    }
+
+    public void RemoveAll()
+    {
+        foreach (int id in _actions.Keys.ToArray()) Remove((Command)(id - 1));
     }
 
     private void CheckRelease()
@@ -87,7 +97,7 @@ internal sealed class Hotkeys : IDisposable
     public void Dispose()
     {
         _releaseCheck.Stop();
-        foreach (int id in _actions.Keys.ToArray()) Remove(id);
+        RemoveAll();
         _receiver.Dispose();
     }
 }

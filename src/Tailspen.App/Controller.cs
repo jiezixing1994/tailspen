@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Tailspen.Core;
@@ -9,50 +11,53 @@ namespace Tailspen.App;
 
 /// <summary>
 /// Connects the session to Windows: input goes in, and <see cref="Sync"/> makes the windows, hotkeys and
-/// timer match whatever state comes out.
+/// timer match whatever state comes out. Nothing here remembers drawing state of its own.
 /// </summary>
 internal sealed class Controller : IDisposable
 {
-    public static readonly KeyChoice DrawKey = new(0x29), FreezeKey = new(0x29, Ctrl: true);
-    private static readonly KeyChoice EscapeKey = new(0x01), UndoKey = new(0x2C), RedoKey = new(0x2D), ClearKey = new(0x2E);
-
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Hotkeys _hotkeys = new();
     private readonly MediaPauser _media = new();
-    private readonly List<int> _drawingKeys = [];
+    private readonly Hint _hint = new();
+    private readonly Halo _halo = new();
     private readonly DispatcherTimer _fade = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
-    private readonly bool _canUnfreezeByKey;
+    private readonly SettingsFile _file;
 
     private List<ScreenWindow> _live = [];
     private List<ScreenWindow> _frozen = [];
-    private bool _frozenVisible;
-    private bool _capturing;
+    private List<ScreenWindow> _board = [];
+    private BoardColor? _boardShown;
+    private TextEditor? _editor;
+    private RegionPicker? _picker;
+    private bool _drawingKeysOn;
+    private bool _keysSuspended;
+    private bool _temporarySettings;
 
     /// <summary>A problem the user should know about.</summary>
     public event Action<string>? Problem;
 
-    public Controller()
+    /// <summary>The tool, color, mode or a setting changed.</summary>
+    public event Action? Refreshed;
+
+    public Controller(SettingsFile file, Settings settings)
     {
+        _file = file;
+        Tools = new ToolBox(settings);
+        Tools.Changed += OnToolsChanged;
+        Session.Style = Tools.Style;
         Session.Changed += Sync;
         _fade.Tick += (_, _) =>
         {
             Session.Tick(Now);
             foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Now);
         };
+        _save.Tick += (_, _) => SaveNow();
 
         OpenLiveWindows();
-        if (_hotkeys.AddHold(DrawKey, () => Session.DrawKeyDown(Now), () => Session.DrawKeyUp(Now)) is null)
-            ConflictingKeys.Add(DrawKey);
-        _canUnfreezeByKey = _hotkeys.Add(FreezeKey, ToggleFreeze) is not null;
-        if (!_canUnfreezeByKey) ConflictingKeys.Add(FreezeKey);
-
-        // Letters are only taken while drawing, but a conflict should be known now, not mid-lesson.
-        foreach (KeyChoice key in new[] { EscapeKey, UndoKey, RedoKey, ClearKey })
-        {
-            if (_hotkeys.Add(key, () => { }) is { } id) _hotkeys.Remove(id);
-            else ConflictingKeys.Add(key);
-        }
+        RegisterKeys();
+        ApplySettings();
 
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -61,52 +66,222 @@ internal sealed class Controller : IDisposable
     }
 
     public InkSession Session { get; } = new();
-    public List<KeyChoice> ConflictingKeys { get; } = [];
+    public ToolBox Tools { get; private set; }
+    public Settings Settings => Tools.Settings;
+    public List<Command> ConflictingKeys { get; } = [];
     public TimeSpan Now => _clock.Elapsed;
 
-    public async void ToggleFreeze()
+    /// <summary>The still is on screen, not just being made.</summary>
+    public bool FrozenVisible { get; private set; }
+    public bool IsCapturing { get; private set; }
+
+    /// <summary>Set by the toolbar, so it can stay above windows that open later.</summary>
+    public Action RaiseToolbar { get; set; } = () => { };
+
+    // --- Commands
+
+    public async void Run(Command command)
     {
-        if (_capturing) return;
-        if (Session.Surface == Surface.Frozen) Session.Unfreeze(Now);
-        else await FreezeAsync();
+        if (_picker is not null)
+        {
+            if (command == Command.Leave) _picker.Cancel();
+            return;
+        }
+        switch (command)
+        {
+            case Command.Freeze: await ToggleFreezeAsync(); break;
+            case Command.GhostMode:
+                Settings.GhostMode = !Settings.GhostMode;
+                ApplySettings();
+                Tell(Settings.GhostMode ? "Ghost Mode: toolbar hidden" : "Toolbar shown");
+                break;
+            case Command.Leave: Session.Escape(Now); break;
+            case Command.Pen: Tools.Select(Tool.Pen); break;
+            case Command.Highlighter: Tools.Select(Tool.Highlighter); break;
+            case Command.Area: Tools.Select(Tool.Area); break;
+            case Command.Arrow: Tools.Select(Tool.Arrow); break;
+            case Command.Line: Tools.Select(Tool.Line); break;
+            case Command.Box: Tools.Select(Tool.Box); break;
+            case Command.Ellipse: Tools.Select(Tool.Ellipse); break;
+            case Command.Text: Tools.Select(Tool.Text); break;
+            case Command.Step: Tools.Select(Tool.Step); break;
+            case Command.Eraser: Tools.Select(Tool.Eraser); break;
+            case Command.Undo: Session.Undo(Now); break;
+            case Command.Redo: Session.Redo(Now); break;
+            case Command.Clear: Session.Clear(Now); break;
+            case Command.PreviousColor: Tools.StepColor(-1); break;
+            case Command.NextColor: Tools.StepColor(1); break;
+            case Command.FadeOnOff: Tools.SetFade(!Settings.Fade); break;
+            case Command.FadeTime: Tools.ToggleFadeTime(Now); break;
+            case >= Command.Preset1 and <= Command.Preset5: Tools.UsePreset(command - Command.Preset1); break;
+            case Command.Whiteboard: Session.ToggleBoard(BoardColor.White, Now); break;
+            case Command.Blackboard: Session.ToggleBoard(BoardColor.Black, Now); break;
+            case Command.Screenshot: TakeScreenshot(); break;
+            case Command.Halo:
+                Settings.Halo = !Settings.Halo;
+                ApplySettings();
+                break;
+        }
+    }
+
+    /// <summary>A tool picked on the toolbar: also turns drawing on, because that is what the click was for.</summary>
+    public void Use(Tool tool)
+    {
+        Tools.Select(tool);
+        if (!Session.IsDrawing) Session.SetDrawing(true, Now);
+    }
+
+    private void OnToolsChanged(string what)
+    {
+        _editor?.Finish(keep: true);
+        Session.Style = Tools.Style;
+        HideRings();
+        Tell(what);
+        SaveSoon();
+        Refreshed?.Invoke();
+    }
+
+    private void Tell(string text)
+    {
+        if (Settings.ShowHints) _hint.Tell(text, Settings.Color, Tools.IsSettingFadeTime(Now) ? ToolBox.FadeTimeIdle : null);
+    }
+
+    // --- Settings
+
+    /// <summary>Call after changing <see cref="Settings"/> directly.</summary>
+    public void ApplySettings()
+    {
+        Settings.Repair();
+        Session.Style = Tools.Style;
+        _halo.Set(Settings.Halo ? Settings.HaloColor : null);
+        SaveSoon();
+        Refreshed?.Invoke();
+    }
+
+    /// <summary>
+    /// Swaps in other settings. Temporary ones, and every change made to them, stay out of the user's file
+    /// until the user's own settings are swapped back in.
+    /// </summary>
+    public void UseSettings(Settings settings, bool temporary = false)
+    {
+        if (_save.IsEnabled) SaveNow();
+        _temporarySettings = temporary;
+        Tools.Changed -= OnToolsChanged;
+        Tools = new ToolBox(settings);
+        Tools.Changed += OnToolsChanged;
+        RegisterKeys();
+        ApplySettings();
+    }
+
+    private void SaveSoon()
+    {
+        if (_temporarySettings) return;
+        _save.Stop();
+        _save.Start();
+    }
+
+    private void SaveNow()
+    {
+        _save.Stop();
+        try { _file.Save(Settings); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Could not save settings: " + e);
+        }
+    }
+
+    // --- Hotkeys
+
+    /// <summary>While true no hotkey is taken, so the settings window can hear the user press a new one.</summary>
+    public bool KeysSuspended
+    {
+        set
+        {
+            _keysSuspended = value;
+            if (value)
+            {
+                _hotkeys.RemoveAll();
+                _drawingKeysOn = false;
+            }
+            else RegisterKeys();
+        }
+    }
+
+    public void RegisterKeys()
+    {
+        _hotkeys.RemoveAll();
+        _drawingKeysOn = false;
+        ConflictingKeys.Clear();
+        foreach (Command command in Enum.GetValues<Command>())
+        {
+            if (Add(command))
+            {
+                // Letters are only taken while drawing, but a conflict should be known now, not mid-lesson.
+                if (!Settings.IsGlobal(command)) _hotkeys.Remove(command);
+            }
+            else ConflictingKeys.Add(command);
+        }
+        SetDrawingKeys(WantDrawingKeys);
+    }
+
+    private bool Add(Command command)
+    {
+        KeyChoice key = Settings.Keys[command];
+        return command == Command.Draw
+            ? _hotkeys.AddHold(command, key,
+                () => { if (_picker is null && _editor is null) Session.DrawKeyDown(Now); },
+                () => Session.DrawKeyUp(Now))
+            : _hotkeys.Add(command, key, () => Run(command));
+    }
+
+    private bool WantDrawingKeys => !_keysSuspended && (_picker is not null || Session.IsDrawing && Session.TypingAt is null);
+
+    private void SetDrawingKeys(bool on)
+    {
+        if (on == _drawingKeysOn) return;
+        _drawingKeysOn = on;
+        bool canLeave = !ConflictingKeys.Contains(Command.Freeze);
+        foreach (Command command in Enum.GetValues<Command>())
+        {
+            if (Settings.IsGlobal(command)) continue;
+            if (!on) _hotkeys.Remove(command);
+            else if (Add(command) && command == Command.Leave) canLeave = true;
+        }
+        if (on && !canLeave && Session.Surface != Surface.Live && Settings.GhostMode)
+        {
+            // Covered screen, no key to leave and no toolbar button either: do not trap the user.
+            Settings.GhostMode = false;
+            ApplySettings();
+            Problem?.Invoke("Other apps own the keys that leave this screen, so the toolbar is back. Use its cursor button.");
+        }
+    }
+
+    // --- Freezing
+
+    private async Task ToggleFreezeAsync()
+    {
+        if (IsCapturing) return;
+        _editor?.Finish(keep: true);
+        if (Session.Surface == Surface.Live) await FreezeAsync();
+        else Session.Escape(Now);
     }
 
     private async Task FreezeAsync()
     {
-        if (!_canUnfreezeByKey && ConflictingKeys.Contains(EscapeKey))
-        {
-            Problem?.Invoke("Freezing is off, because other apps own both keys that would unfreeze the screen.");
-            return;
-        }
-
-        _capturing = true;
+        IsCapturing = true;
         try
         {
-            List<ScreenWindow> windows = [];
-            // Take our own ink off the screen, or it would be baked into the picture. Windows needs to
-            // compose a frame without it before the copy: the first flush may end a frame already begun.
-            foreach (ScreenWindow w in _live) w.SetCloaked(true);
-            try
-            {
-                Native.DwmFlush();
-                Native.DwmFlush();
-                foreach (Int32Rect monitor in Screens.All())
-                    windows.Add(Listen(new ScreenWindow(monitor, Screens.Capture(monitor))));
-            }
-            finally
-            {
-                foreach (ScreenWindow w in _live) w.SetCloaked(false);
-            }
-
+            List<ScreenWindow> windows = [.. CaptureScreens(withInk: false).Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
             _frozen = windows;
             foreach (ScreenWindow w in windows) w.ShowCloaked(true);
             Session.Freeze(Now);
-            _media.Pause();
+            if (Settings.PauseVideoOnFreeze) _media.Pause();
             await FramesAsync(2);
 
-            if (_frozen != windows || Session.Surface != Surface.Frozen) return; // Esc came first
+            if (_frozen != windows || !Session.HasFrozenScreen) return; // Esc came first
             foreach (ScreenWindow w in windows) w.SetCloaked(false);
-            _frozenVisible = true;
+            FrozenVisible = true;
+            RaiseFloating();
             Sync();
         }
         catch (Exception e)
@@ -117,82 +292,225 @@ internal sealed class Controller : IDisposable
         }
         finally
         {
-            _capturing = false;
+            IsCapturing = false;
         }
     }
 
-    /// <summary>Makes everything on screen match the session. Safe to call at any time.</summary>
-    private void Sync()
+    /// <param name="withInk">False leaves our own marks out, or they would be baked into a frozen picture.</param>
+    private List<(Int32Rect Monitor, BitmapSource Picture)> CaptureScreens(bool withInk)
     {
-        bool live = Session.Surface == Surface.Live;
-        if (live && _frozen.Count > 0)
+        SetCloaked(true);
+        try
         {
-            foreach (ScreenWindow w in _frozen) w.Close();
-            _frozen = [];
-            _frozenVisible = false;
-            _media.Resume();
+            // Windows has to compose a frame without them. The first flush may end a frame already begun.
+            Native.DwmFlush();
+            Native.DwmFlush();
+            return [.. Screens.All().Select(m => (m, Screens.Capture(m)))];
+        }
+        finally
+        {
+            SetCloaked(false);
         }
 
-        // Until the still is on screen the live windows keep the mouse, so no click slips through to the app.
-        bool liveInUse = !_frozenVisible;
-        foreach (ScreenWindow w in _live)
+        void SetCloaked(bool cloaked)
         {
-            w.SetDrawing(Session.IsDrawing && liveInUse);
-            if (liveInUse) w.Ink.Sync(Session.Document.Strokes, Session.ActiveStroke);
-            else w.Ink.Sync([], null);
-            w.Ink.UpdateFading(Now);
+            _hint.SetCloaked(cloaked);
+            if (withInk) return;
+            _halo.SetCloaked(cloaked);
+            foreach (ScreenWindow w in _live) w.SetCloaked(cloaked);
         }
-        foreach (ScreenWindow w in _frozen) w.Ink.Sync(Session.Document.Strokes, Session.ActiveStroke);
-
-        SetDrawingKeys(Session.IsDrawing);
-        _fade.IsEnabled = live && Session.Document.HasFadingStrokes;
     }
 
-    private void SetDrawingKeys(bool on)
+    private void SaveRecap(List<ScreenWindow> windows)
     {
-        if (on == _drawingKeys.Count > 0) return;
-        if (!on)
+        if (!Settings.Recap) return;
+        string folder = Path.Combine(Settings.RecapFolder, DateTime.Now.ToString("yyyy-MM-dd"));
+        foreach (ScreenWindow w in windows.Where(w => w.Ink.HasMarks))
+            _ = Pictures.SaveAsync(w.Ink.ToImage(), folder, DateTime.Now.ToString("HH-mm-ss"));
+    }
+
+    // --- Screenshots
+
+    private void TakeScreenshot()
+    {
+        _editor?.Finish(keep: true);
+        List<(Int32Rect Monitor, BitmapSource Picture)> screens;
+        try { screens = CaptureScreens(withInk: true); }
+        catch (Exception e)
         {
-            _drawingKeys.ForEach(_hotkeys.Remove);
-            _drawingKeys.Clear();
+            Log.Write("Screenshot failed: " + e);
+            Problem?.Invoke("The screenshot could not be taken.");
             return;
         }
-        Take(EscapeKey, () => Session.Escape(Now));
-        Take(UndoKey, () => Session.Undo(Now));
-        Take(RedoKey, () => Session.Redo(Now));
-        Take(ClearKey, () => Session.Clear(Now));
 
-        void Take(KeyChoice key, Action action)
+        if (Settings.ScreenshotWholeScreen)
         {
-            if (_hotkeys.Add(key, action) is { } id) _drawingKeys.Add(id);
+            (int x, int y) = Screens.Mouse;
+            Int32Rect here = Screens.At(x, y);
+            Deliver(screens.First(s => s.Monitor == here).Picture);
+            return;
         }
+        _picker = new RegionPicker(screens, picture =>
+        {
+            _picker = null;
+            SetDrawingKeys(WantDrawingKeys);
+            if (picture is not null) Deliver(picture);
+        });
+        SetDrawingKeys(WantDrawingKeys);
+        Tell("Drag over the part you want");
+    }
+
+    private async void Deliver(BitmapSource picture)
+    {
+        bool copied = Pictures.Copy(picture);
+        string? file = Settings.ScreenshotSaves
+            ? await Pictures.SaveAsync(picture, Settings.ScreenshotFolder, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss"))
+            : null;
+        Tell((copied, file) switch
+        {
+            (true, not null) => "Copied and saved",
+            (true, null) => Settings.ScreenshotSaves ? "Copied, but could not be saved" : "Copied",
+            (false, not null) => "Saved",
+            _ => "The screenshot could not be kept",
+        });
+    }
+
+    // --- Making the screen match the session
+
+    /// <summary>Safe to call at any time.</summary>
+    private void Sync()
+    {
+        if (!Session.HasFrozenScreen && _frozen.Count > 0)
+        {
+            SaveRecap(_frozen);
+            foreach (ScreenWindow w in _frozen) w.Close();
+            _frozen = [];
+            FrozenVisible = false;
+            _media.Resume();
+        }
+        SyncBoard();
+        SyncEditor();
+
+        // Until the still is on screen the live windows act for it, so no click slips through to the app.
+        bool standIn = Session.Surface == Surface.Frozen && !FrozenVisible;
+        foreach (ScreenWindow w in _live) w.SetDrawing(standIn || Session.Surface == Surface.Live && Session.IsDrawing);
+        Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
+        Show(_frozen, Session.FrozenInk);
+        Show(_board, Session.BoardInk);
+
+        SetDrawingKeys(WantDrawingKeys);
+        _fade.IsEnabled = Session.LiveInk.HasFadingStrokes;
+        if (!Session.IsDrawing) HideRings();
+        Refreshed?.Invoke();
+
+        void Show(List<ScreenWindow> windows, InkDocument ink)
+        {
+            Stroke? active = windows == InUse ? Session.ActiveStroke : null;
+            foreach (ScreenWindow w in windows)
+            {
+                w.Ink.Sync(ink.Strokes, active);
+                w.Ink.UpdateFading(Now);
+            }
+        }
+    }
+
+    /// <summary>The windows that take the mouse right now.</summary>
+    private List<ScreenWindow> InUse => Session.Surface switch
+    {
+        Surface.Board => _board,
+        Surface.Frozen when FrozenVisible => _frozen,
+        _ => _live,
+    };
+
+    private void SyncBoard()
+    {
+        BoardColor? wanted = Session.Surface == Surface.Board ? Session.Board : null;
+        if (wanted == _boardShown) return;
+        List<ScreenWindow> old = _board;
+        _boardShown = wanted;
+        _board = [];
+        if (wanted is { } color)
+        {
+            (int x, int y) = Screens.Mouse;
+            IEnumerable<Int32Rect> monitors = Settings.BoardOnAllMonitors ? Screens.All() : [Screens.At(x, y)];
+            _board = [.. monitors.Select(m => Listen(ScreenWindow.Board(m, color)))];
+            foreach (ScreenWindow w in _board) w.ShowCloaked(false);
+            RaiseFloating();
+        }
+        foreach (ScreenWindow w in old) w.Close();
+    }
+
+    private void SyncEditor()
+    {
+        if (Session.TypingAt is { } at && _editor is null)
+        {
+            _editor = new TextEditor(at, Session.Style, (text, end) =>
+            {
+                _editor = null;
+                Session.FinishTyping(text, end, Now);
+            });
+            _editor.Open();
+        }
+        else if (Session.TypingAt is null && _editor is { } editor) editor.Finish(keep: false);
+    }
+
+    private void RaiseFloating()
+    {
+        _halo.Raise();
+        RaiseToolbar();
     }
 
     private void OpenLiveWindows()
     {
         foreach (ScreenWindow w in _live) w.Close();
-        _live = [.. Screens.All().Select(m => Listen(new ScreenWindow(m, null)))];
+        _live = [.. Screens.All().Select(m => Listen(ScreenWindow.Live(m)))];
         foreach (ScreenWindow w in _live) w.ShowCloaked(false);
+        RaiseFloating();
     }
+
+    // --- Mouse
 
     private ScreenWindow Listen(ScreenWindow w)
     {
-        w.Pressed += p => Session.BeginStroke(p, Now);
+        w.Pressed += p =>
+        {
+            if (_editor is { } editor)
+            {
+                editor.Finish(keep: true); // a click beside the text finishes it and does nothing else
+                return;
+            }
+            Tools.EndFadeTime();
+            Session.PointerDown(p, Now);
+        };
         w.Moved += p =>
         {
-            if (Session.ActiveStroke is not { } stroke) return;
-            Session.ExtendStroke(p, Now);
-            // Every monitor, because a mark can cross from one to the next.
-            foreach (ScreenWindow each in _frozenVisible ? _frozen : _live) each.Ink.UpdateStroke(stroke);
+            bool shift = (Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0;
+            Session.PointerMove(p, Now, shift);
+            if (Session.ActiveStroke is { } stroke)
+                foreach (ScreenWindow each in InUse) each.Ink.UpdateStroke(stroke); // it can cross monitors
+            if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
         };
+        w.MouseGone += () => w.Ink.ShowRing(null, 0);
         w.Released += p =>
         {
-            Session.ExtendStroke(p, Now);
-            Session.EndStroke(Now);
+            Session.PointerMove(p, Now, (Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0);
+            Session.PointerUp(Now);
         };
-        w.Interrupted += () => Session.EndStroke(Now);
+        w.Interrupted += () => Session.PointerUp(Now);
+        w.Wheel += notches =>
+        {
+            Session.MouseUsed();
+            Tools.Wheel(notches, Now);
+        };
         return w;
     }
+
+    private void HideRings()
+    {
+        foreach (ScreenWindow w in _live.Concat(_frozen).Concat(_board)) w.Ink.ShowRing(null, 0);
+    }
+
+    // --- Things that happen to the PC
 
     private void OnDisplayChanged(object? sender, EventArgs e) => ResetScreens();
     private void OnSessionSwitch(object sender, SessionSwitchEventArgs e) => ResetScreens();
@@ -203,6 +521,7 @@ internal sealed class Controller : IDisposable
 
     private void ResetScreens() => _dispatcher.BeginInvoke(() =>
     {
+        _picker?.Cancel();
         Session.EnvironmentChanged(Now);
         OpenLiveWindows();
         Sync();
@@ -225,8 +544,8 @@ internal sealed class Controller : IDisposable
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerChanged;
+        if (_save.IsEnabled) SaveNow();
         _fade.Stop();
         _hotkeys.Dispose();
-        foreach (ScreenWindow w in _live.Concat(_frozen)) w.Close();
     }
 }

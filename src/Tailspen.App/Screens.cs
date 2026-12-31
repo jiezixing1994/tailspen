@@ -20,6 +20,17 @@ internal static class Screens
         return found;
     }
 
+    public static (int X, int Y) Mouse => Native.GetCursorPos(out Native.POINT p) ? (p.X, p.Y) : (0, 0);
+
+    /// <summary>The monitor that holds a point, or the first one.</summary>
+    public static Int32Rect At(int x, int y)
+    {
+        IReadOnlyList<Int32Rect> all = All();
+        foreach (Int32Rect m in all)
+            if (x >= m.X && x < m.X + m.Width && y >= m.Y && y < m.Y + m.Height) return m;
+        return all[0];
+    }
+
     /// <summary>Copies what is on screen, without the mouse pointer. Protected video comes out black.</summary>
     public static BitmapSource Capture(Int32Rect area)
     {

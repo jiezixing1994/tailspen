@@ -19,7 +19,11 @@ internal sealed class MediaPauser
         var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
         Player[] playing = [.. manager.GetSessions().Where(p => p.GetPlaybackInfo().PlaybackStatus == Status.Playing)];
         if (playing.Length == 1 && playing[0].GetPlaybackInfo().Controls.IsPauseEnabled && await playing[0].TryPauseAsync())
+        {
             _paused = playing[0];
+            // The player says yes before it has really paused. Resuming too early would find it still playing.
+            for (int i = 0; i < 20 && _paused.GetPlaybackInfo().PlaybackStatus == Status.Playing; i++) await Task.Delay(50);
+        }
     });
 
     /// <summary>Resumes only what <see cref="Pause"/> paused, and only if it is still paused.</summary>

@@ -12,6 +12,7 @@ public sealed class InkDocument(bool fades)
     private readonly Stack<Change> _undo = new();
     private readonly Stack<Change> _redo = new();
     private readonly HashSet<Stroke> _faded = [];
+    private readonly List<Stroke> _erasing = [];
 
     /// <summary>Marks on screen, oldest first.</summary>
     public IReadOnlyList<Stroke> Strokes => _strokes;
@@ -30,6 +31,33 @@ public sealed class InkDocument(bool fades)
         if (_strokes.Count == 0) return;
         Record(new Removed([.. _strokes]));
         _strokes.Clear();
+    }
+
+    /// <summary>
+    /// Removes the marks under the eraser at once. They become one undo step when <see cref="EndErase"/>
+    /// is called, so a whole sweep comes back with one key press.
+    /// </summary>
+    internal bool Erase(InkPoint at, double size)
+    {
+        Stroke[] hit = [.. _strokes.Where(s => s.Touches(at, size))];
+        foreach (Stroke s in hit) _strokes.Remove(s);
+        _erasing.AddRange(hit);
+        return hit.Length > 0;
+    }
+
+    internal void EndErase()
+    {
+        if (_erasing.Count > 0) Record(new Removed([.. _erasing]));
+        _erasing.Clear();
+    }
+
+    /// <summary>Holds every fade clock while another surface covers this one.</summary>
+    internal void Pause() => _strokes.ForEach(s => s.StopClock());
+
+    /// <summary>Restarts the clocks from zero, so marks that were hidden are really seen again.</summary>
+    internal void Resume(TimeSpan now)
+    {
+        if (fades) _strokes.ForEach(s => s.StartClock(now));
     }
 
     /// <summary>Drops marks whose time is up. Fading is not an undo step. Returns true if any went.</summary>

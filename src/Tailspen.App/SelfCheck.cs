@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
@@ -14,19 +15,24 @@ namespace Tailspen.App;
 /// </summary>
 internal sealed class SelfCheck
 {
-    private const ushort DrawScan = 0x29, CtrlScan = 0x1D, EscScan = 0x01, SpaceScan = 0x39, ClearScan = 0x2E;
+    private const ushort DrawScan = 0x29, CtrlScan = 0x1D, ShiftScan = 0x2A, EscScan = 0x01, SpaceScan = 0x39, ClearScan = 0x2E;
     private const double GoalMs = 30;
 
     private readonly Controller _app;
+    private readonly Toolbar _toolbar;
+    private readonly string? _pictures;
     private readonly StringBuilder _report = new();
     private readonly Window _target;   // stands in for the video player
     private Int32Rect _area;           // the target's middle, in physical pixels
     private int _clicks, _spaces;
     private bool _passed = true;
+    private bool _fast = true;
 
-    private SelfCheck(Controller app)
+    private SelfCheck(Controller app, Toolbar toolbar, string? pictures)
     {
         _app = app;
+        _toolbar = toolbar;
+        _pictures = pictures;
         _target = new Window
         {
             Title = "tailspen self-check", Width = 900, Height = 600, Background = Brushes.White,
@@ -36,10 +42,14 @@ internal sealed class SelfCheck
         _target.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Space) _spaces++; };
     }
 
+    /// <param name="pictures">A folder for pictures of the app, or null.</param>
     /// <summary>Call on the interface thread. The checks run on another one, so the interface stays live.</summary>
-    public static async Task<(bool Passed, string Report)> RunAsync(Controller app)
+    public static async Task<(bool Passed, string Report)> RunAsync(Controller app, Toolbar toolbar, string? pictures)
     {
-        var check = new SelfCheck(app);
+        // The checks assume the starting keys and tools. The user's own settings come back afterwards.
+        Settings own = app.Settings;
+        app.UseSettings(new Settings { GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false }, temporary: true);
+        var check = new SelfCheck(app, toolbar, pictures);
         check._target.Show();
         await Task.Delay(700);
         Point a = check._target.PointToScreen(new(150, 120)), b = check._target.PointToScreen(new(750, 420));
@@ -59,8 +69,9 @@ internal sealed class SelfCheck
             Mouse(Native.MOUSEEVENTF_LEFTUP);
             app.Session.EnvironmentChanged(app.Now);
             check._target.Close();
+            app.UseSettings(own);
         }
-        check._report.Insert(0, check._passed ? "ALL CHECKS PASSED\n\n" : "SOME CHECKS FAILED\n\n");
+        check._report.Insert(0, (check._passed ? "ALL CHECKS PASSED" : "SOME CHECKS FAILED") + (check._fast ? ", SPEED GOAL MET\n\n" : ", SPEED GOAL NOT MET\n\n"));
         return (check._passed, check._report.ToString());
     }
 
@@ -68,7 +79,7 @@ internal sealed class SelfCheck
     {
         Note($"tailspen {typeof(SelfCheck).Assembly.GetName().Version}, {RuntimeInformation.OSDescription}, {DateTime.Now:yyyy-MM-dd HH:mm}");
         Note($"Monitors: {string.Join("; ", Ui(Screens.All).Select(m => $"{m.Width}x{m.Height} at {m.X},{m.Y}"))}");
-        Note($"Graphics tier: {RenderCapability.Tier >> 16} (2 means full hardware drawing)");
+        Note($"Graphics tier: {Ui(() => RenderCapability.Tier >> 16)} (2 means full hardware drawing)");
         Note("");
         Check("no other app owns our keys", _app.ConflictingKeys.Count == 0, string.Join(", ", _app.ConflictingKeys));
 
@@ -82,7 +93,7 @@ internal sealed class SelfCheck
         Hold(() => Drag(0.1, 0.2, 0.9, 0.2));
         Check("holding the key draws", Strokes() == 1 && IsInk(0.5, 0.2), $"{Strokes()} marks, middle pixel {Describe(0.5, 0.2)}");
         Check("drawing does not click the app underneath", Ui(() => _clicks) == clicks);
-        Check("releasing the key stops drawing", !Ui(() => _app.Session.IsDrawing));
+        Check("releasing the key stops drawing", Soon(() => !_app.Session.IsDrawing), Ui(() => $"mode {_app.Session.Mode}, key {Native.GetAsyncKeyState((int)new KeyChoice(DrawScan).VirtualKey()):X4}"));
         Check("drawing does not take the keyboard", TargetInFront());
         Press(SpaceScan);
         Check("Space still reaches the app after drawing", Ui(() => _spaces) == 1);
@@ -93,14 +104,14 @@ internal sealed class SelfCheck
 
         // Tap to keep drawing on
         Press(DrawScan);
-        bool on = Ui(() => _app.Session.Mode == InputMode.Latched);
+        Check("tapping turns drawing on", Soon(() => _app.Session.Mode == InputMode.Latched), Ui(() => $"mode {_app.Session.Mode}"));
         Press(EscScan);
-        Check("tapping turns drawing on and Esc turns it off", on && !Ui(() => _app.Session.IsDrawing));
+        Check("Esc turns drawing off", Soon(() => !_app.Session.IsDrawing));
 
         // Freeze
         Hold(() => Drag(0.1, 0.4, 0.9, 0.4));
-        PressFreeze();
-        Check("the screen freezes", Ui(() => _app.Session.Surface) == Surface.Frozen);
+        PressFreezeAndWait(true);
+        Check("the screen freezes", Ui(() => _app.FrozenVisible));
         Check("live ink moves onto the frozen screen", Strokes() == 1 && IsInk(0.5, 0.4), Describe(0.5, 0.4));
         Press(ClearScan);
         Check("ink was not baked into the picture", IsWhite(0.5, 0.4), Describe(0.5, 0.4));
@@ -114,8 +125,8 @@ internal sealed class SelfCheck
         Press(EscScan);
         Settle();
         Check("Esc returns to the live screen", !Ui(() => _app.Session.IsDrawing) && !IsWhite(0.5, 0.7) && !IsInk(0.5, 0.6), Describe(0.5, 0.7));
-        PressFreeze();
-        PressFreeze();
+        PressFreezeAndWait(true);
+        PressFreezeAndWait(false);
         Check("the freeze key also unfreezes", Ui(() => _app.Session.Surface) == Surface.Live);
         Ui(() => _target.Background = Brushes.White);
         Settle();
@@ -124,10 +135,14 @@ internal sealed class SelfCheck
         foreach (Int32Rect m in Ui(Screens.All))
         {
             (int x, int y) = (m.X + m.Width / 2, m.Y + m.Height / 2);
+            bool clean = !IsInkAt(x, y);
             Hold(() => DragTo(x - 60, y, x + 60, y));
-            Check($"ink lands correctly on the {m.Width}x{m.Height} monitor", IsInkAt(x, y), $"#{PixelAt(x, y):X6}");
+            Check($"ink lands correctly on the {m.Width}x{m.Height} monitor", clean && IsInkAt(x, y), $"#{PixelAt(x, y):X6}");
             Thread.Sleep(3300);
         }
+
+        Tools();
+        if (_pictures is not null) TakePictures();
 
         // Speed
         Press(DrawScan);
@@ -156,7 +171,7 @@ internal sealed class SelfCheck
             MoveTo(x, y);
             while (!IsInkAt(x, y) && timer.ElapsedMilliseconds < 500) { }
             if (timer.ElapsedMilliseconds < 500) times.Add(timer.Elapsed.TotalMilliseconds);
-            else missed++;
+            else if (++missed == 10) break;   // broken, and each miss costs half a second
         }
         Mouse(Native.MOUSEEVENTF_LEFTUP);
         times.Sort();
@@ -166,11 +181,97 @@ internal sealed class SelfCheck
             return;
         }
         double p95 = times[(int)(times.Count * 0.95)];
-        Check($"speed, {name}: ink always appears", missed == 0, $"{missed} of {steps} missing");
+        _fast &= p95 <= GoalMs;
+        Check($"speed, {name}: ink always appears", missed == 0, $"{missed} of the first {times.Count + missed} missing");
         // Reported, not a pass or fail: the build server has no graphics card. The goal is for the user's PC.
         Note($"  SPEED {name}: half within {times[times.Count / 2]:F0} ms, 95% within {p95:F0} ms. Goal {GoalMs} ms: {(p95 <= GoalMs ? "met" : "NOT met")}");
         Thread.Sleep(3300);
     }
+
+    /// <summary>Draws one mark with every tool on a frozen screen and checks that something appeared where it should.</summary>
+    private void Tools()
+    {
+        PressFreezeAndWait(true);
+        int marks = 0;
+        void Try(string name, ushort key, bool shift, Action act, double x, double y, bool see)
+        {
+            uint before = PixelAt(X(x), Y(y));
+            PressWith(key, shift);
+            act();
+            Settle();
+            Check($"{name} works", Strokes() == ++marks && PixelAt(X(x), Y(y)) != before == see, $"{Strokes()} marks instead of {marks}, pixel {Describe(x, y)}");
+            marks = Strokes();
+        }
+        Try("highlighter", 0x11, false, () => Drag(0.05, 0.1, 0.4, 0.1), 0.2, 0.1, true);
+        Try("arrow", 0x12, false, () => Drag(0.05, 0.25, 0.4, 0.25), 0.2, 0.25, true);
+        Try("line", 0x12, true, () => Drag(0.05, 0.35, 0.4, 0.35), 0.2, 0.35, true);
+        Try("box", 0x2F, false, () => Drag(0.05, 0.45, 0.4, 0.65), 0.2, 0.55, false);
+        Check("box has a border", IsInk(0.2, 0.45), Describe(0.2, 0.45));
+        Try("ellipse", 0x30, false, () => Drag(0.05, 0.7, 0.4, 0.95), 0.225, 0.7, true);
+        Try("area brush", 0x22, false, () => Drag(0.6, 0.2, 0.9, 0.2), 0.75, 0.2, true);
+        Try("numbered steps", 0x14, true, () => { Drag(0.6, 0.5, 0.6, 0.5); Drag(0.7, 0.5, 0.7, 0.5); marks++; }, 0.6, 0.465, true);
+
+        PressWith(0x14, false);
+        Drag(0.55, 0.7, 0.55, 0.7);
+        Settle();
+        foreach (char c in "GANK") Press((ushort)Keyboard.ScanCode(c));
+        Press(0x1C); // Enter
+        Check("text works", Strokes() == marks + 1 && Ui(() => _app.Session.Document.Strokes[^1].Text) is { } typed && typed.Equals("gank", StringComparison.OrdinalIgnoreCase),
+            $"{Strokes()} marks, typed \"{Ui(() => _app.Session.Document.Strokes[^1].Text)}\"");
+        Check("typing hands the keyboard back", TargetInFront());
+        marks = Strokes();
+
+        PressWith(0x13, false);
+        Drag(0.2, 0.22, 0.2, 0.27); // short, so it only reaches the arrow
+        Check("eraser works", Strokes() == marks - 1, $"{Strokes()} marks instead of {marks - 1}");
+        Press(0x2C);
+        Check("undo works", Strokes() == marks);
+        if (_pictures is not null) Save("tools-on-frozen-screen", Whole);
+        Press(EscScan);
+
+        Press(DrawScan);
+        PressWith(0x11, shift: true);
+        Settle();
+        Check("the whiteboard opens", Ui(() => _app.Session.Surface) == Surface.Board && IsNearWhite(PixelAt(X(0.5), Y(-0.15))));
+        PressWith(0x30, shift: true);
+        Settle();
+        Check("the blackboard opens", PixelAt(X(0.5), Y(0.5)) >> 16 < 40, Describe(0.5, 0.5));
+        Press(EscScan);
+        Check("Esc closes the board", Ui(() => _app.Session.Surface) == Surface.Live && IsWhite(0.5, 0.5), Describe(0.5, 0.5));
+        Ui(() => { _app.Tools.Select(Tool.Pen); return 0; });
+    }
+
+    // --- Pictures for the documentation
+
+    private Int32Rect Whole => Ui(Screens.All)[0];
+
+    private void TakePictures()
+    {
+        Ui(() =>
+        {
+            _app.Settings.GhostMode = false;
+            _app.ApplySettings();
+            _app.Session.SetDrawing(true, _app.Now);
+            _toolbar.Pose(options: false);
+            return 0;
+        });
+        Int32Rect m = Whole;
+        MoveTo(m.X + 30, m.Y + m.Height - 30);
+        Settle();
+        Save("toolbar", new(m.X, m.Y, m.Width, 110));
+        Ui(() => { _app.Use(Tool.Arrow); _toolbar.Pose(options: true); return 0; });
+        Settle();
+        Save("toolbar-options", new(m.X, m.Y, m.Width, Math.Min(620, m.Height)));
+        Ui(() => { _toolbar.Pose(options: false); _app.Session.SetDrawing(false, _app.Now); return 0; });
+        SettingsWindow window = Ui(() => { var w = new SettingsWindow(_app); w.Show(); return w; });
+        Settle();
+        Save("settings", m);
+        Ui(() => { window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
+        Settle();
+    }
+
+    private void Save(string name, Int32Rect area) =>
+        Pictures.SaveAsync(Ui(() => Screens.Capture(area)), _pictures!, name).Wait();
 
     // --- Reading results
 
@@ -178,9 +279,21 @@ internal sealed class SelfCheck
     {
         _passed &= ok;
         _report.Append(ok ? "  ok    " : "  FAIL  ").Append(what).Append(ok || detail == "" ? "" : $" ({detail})").Append('\n');
+        SaveProgress();
     }
 
-    private void Note(string text) => _report.Append(text).Append('\n');
+    private void Note(string text)
+    {
+        _report.Append(text).Append('\n');
+        SaveProgress();
+    }
+
+    /// <summary>If the app hangs or crashes mid-check, this file shows how far it got.</summary>
+    private void SaveProgress()
+    {
+        if (_pictures is not null) File.WriteAllText(Path.Combine(_pictures, "progress.txt"), _report.ToString());
+    }
+
     private T Ui<T>(Func<T> read) => _target.Dispatcher.Invoke(read);
     private int Strokes() => Ui(() => _app.Session.Document.Strokes.Count);
     private bool TargetInFront() => Ui(() => Native.GetForegroundWindow() == new WindowInteropHelper(_target).Handle);
@@ -203,8 +316,22 @@ internal sealed class SelfCheck
     }
 
     private bool IsInk(double x, double y) => IsInkAt(X(x), Y(y));
-    private bool IsWhite(double x, double y) => PixelAt(X(x), Y(y)) == 0xFFFFFF;
+    private bool IsWhite(double x, double y) => IsNearWhite(PixelAt(X(x), Y(y)));
+    // The live screen's mouse catcher takes 1 of 255 off.
+    private static bool IsNearWhite(uint c) => c >> 16 > 250 && (c >> 8 & 0xFF) > 250 && (c & 0xFF) > 250;
     private string Describe(double x, double y) => $"#{PixelAt(X(x), Y(y)):X6}";
+
+    /// <summary>Waits up to two seconds, so a slow computer is not mistaken for a broken one.</summary>
+    private bool Soon(Func<bool> condition)
+    {
+        var timer = Stopwatch.StartNew();
+        while (!Ui(condition))
+        {
+            if (timer.ElapsedMilliseconds > 2000) return false;
+            Thread.Sleep(20);
+        }
+        return true;
+    }
 
     // --- Acting like a person
 
@@ -213,7 +340,7 @@ internal sealed class SelfCheck
     private static void Key(ushort scan, bool up = false)
     {
         var input = new Native.INPUT { Type = Native.INPUT_KEYBOARD };
-        input.Data.Key = new Native.KEYBDINPUT { Scan = scan, Flags = Native.KEYEVENTF_SCANCODE | (up ? Native.KEYEVENTF_KEYUP : 0) };
+        input.Data.Key = new Native.KEYBDINPUT { Vk = (ushort)new KeyChoice(scan).VirtualKey(), Scan = scan, Flags = up ? Native.KEYEVENTF_KEYUP : 0 };
         Native.SendInput(1, input, Marshal.SizeOf<Native.INPUT>());
     }
 
@@ -233,6 +360,14 @@ internal sealed class SelfCheck
             (int)(((x - left) + 0.5) * 65536 / width), (int)(((y - top) + 0.5) * 65536 / height));
     }
 
+    private static void PressWith(ushort scan, bool shift)
+    {
+        if (shift) Key(ShiftScan);
+        Press(scan);
+        if (shift) Key(ShiftScan, up: true);
+        Settle();
+    }
+
     private static void Press(ushort scan)
     {
         Key(scan);
@@ -246,7 +381,16 @@ internal sealed class SelfCheck
         Key(CtrlScan);
         Press(DrawScan);
         Key(CtrlScan, up: true);
-        Thread.Sleep(700);
+        Settle();
+    }
+
+    /// <summary>The first freeze can be slow, so wait for it rather than for a fixed time.</summary>
+    private void PressFreezeAndWait(bool frozen)
+    {
+        PressFreeze();
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed.TotalSeconds < 6 && Ui(() => _app.IsCapturing || _app.FrozenVisible != frozen)) Thread.Sleep(50);
+        Settle();
     }
 
     private static void Hold(Action action)
