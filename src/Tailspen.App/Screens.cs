@@ -1,0 +1,47 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+
+namespace Tailspen.App;
+
+internal static class Screens
+{
+    /// <summary>Every monitor's area in physical pixels. Relies on the per-monitor DPI setting in app.manifest.</summary>
+    public static IReadOnlyList<Int32Rect> All()
+    {
+        var found = new List<Int32Rect>();
+        Native.EnumDisplayMonitors(0, 0, (nint _, nint _, ref Native.RECT r, nint _) =>
+        {
+            found.Add(new Int32Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+            return true;
+        }, 0);
+        return found;
+    }
+
+    /// <summary>Copies what is on screen, without the mouse pointer. Protected video comes out black.</summary>
+    public static BitmapSource Capture(Int32Rect area)
+    {
+        nint screen = Native.GetDC(0);
+        nint memory = Native.CreateCompatibleDC(screen);
+        nint bitmap = Native.CreateCompatibleBitmap(screen, area.Width, area.Height);
+        nint previous = Native.SelectObject(memory, bitmap);
+        try
+        {
+            if (!Native.BitBlt(memory, 0, 0, area.Width, area.Height, screen, area.X, area.Y, Native.SRCCOPY))
+                throw new Win32Exception(Marshal.GetLastPInvokeError(), "Could not copy the screen.");
+            Native.SelectObject(memory, previous);
+            BitmapSource image = Imaging.CreateBitmapSourceFromHBitmap(bitmap, 0, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            return image;
+        }
+        finally
+        {
+            Native.SelectObject(memory, previous);
+            Native.DeleteObject(bitmap);
+            Native.DeleteDC(memory);
+            Native.ReleaseDC(0, screen);
+        }
+    }
+}
