@@ -30,7 +30,7 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **No window takes the keyboard except the text box.** The video player must keep hearing Space.
 - **Hotkeys use `RegisterHotKey`, not a keyboard hook.** tailspen never sees what the user types. It reports only presses, so the release of the draw key is polled every 10 ms.
 - **Letters are registered only while drawing**, and not while the mouse is on a monitor beside a board.
-- **Our own windows are cloaked and two frames flushed before a freeze.** Otherwise live ink would be baked into the still.
+- **Before a freeze the live ink is taken down, our windows are cloaked and two frames are flushed.** Otherwise the ink would be baked into the still and could not be erased.
 - **The session reports a finished mark before it leaves a surface.** The recap is taken at that moment and must be complete.
 - **The toolbar asks for the mouse position on a timer.** Mouse events do not arrive over see-through pixels.
 - **A watchdog ends the program if its interface hangs for about 6 seconds.** A hung window over the whole screen would lock the user out.
@@ -46,7 +46,13 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking.
 - `tailspen.exe --self-check REPORT [PICTURES]`: the real program with real input and screen pixels, against a second process that stands in for the player. It ends by listing what it does not cover.
 
-It can also run on Linux under Wine 9 as a normal user, with a compositor. These checks fail there because of Wine: it does not report the state of simulated keys, so releasing the draw key and tapping it fail ("clicks go through ink" follows from that), and it ignores cloaking, so "ink was not baked into the picture" fails. Quitting also hangs there until the watchdog ends it.
+It can also run on Linux under Wine 9 as a normal user, with a compositor, but some checks fail there:
+
+- Wine does not report the state of simulated keys, so releasing and tapping the draw key fail, and "clicks go through ink" with them. Both work there with real key events, sent with `xdotool`.
+- The whole screen turns black for a moment when live ink changes. A freeze or a check can catch that, so the checks on frozen pictures and boards fail from run to run.
+- Quitting hangs until the watchdog ends it.
+
+Wait for a frame with `FramesAsync` only as written: work that goes on inside WPF's rendering event opens blank windows.
 
 ## Not proven yet
 

@@ -317,6 +317,10 @@ internal sealed class Controller : IDisposable
         IsCapturing = true;
         try
         {
+            // Take our ink off the live screen and let that reach the monitor, or it would end up inside the picture.
+            bool hadInk = Session.LiveInk.Strokes.Count > 0 || Session.ActiveStroke is not null;
+            Sync();
+            if (hadInk) await FramesAsync(2);
             List<ScreenWindow> windows = [.. CaptureScreens(withInk: false).Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
             _frozen = windows;
             foreach (ScreenWindow w in windows) w.ShowCloaked(true);
@@ -339,6 +343,7 @@ internal sealed class Controller : IDisposable
         finally
         {
             IsCapturing = false;
+            Sync(); // brings the live ink back if there was no freeze
         }
     }
 
@@ -467,7 +472,9 @@ internal sealed class Controller : IDisposable
         }
         _drawingLive = drawLive;
         foreach (ScreenWindow w in _live) w.SetDrawing(drawLive || standIn);
-        Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
+        bool blank = IsCapturing && Session.Surface == Surface.Live;
+        if (blank) foreach (ScreenWindow w in _live) w.Ink.Sync([], null);
+        else Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
         Show(_frozen, Session.FrozenInk);
         Show(_board, Session.BoardInk);
 
@@ -607,7 +614,8 @@ internal sealed class Controller : IDisposable
     {
         for (int i = 0; i < count; i++)
         {
-            var frame = new TaskCompletionSource();
+            // Go on after the frame, not in the middle of it: windows opened while WPF draws come out blank.
+            var frame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnFrame(object? s, EventArgs e) => frame.TrySetResult();
             CompositionTarget.Rendering += OnFrame;
             await frame.Task;

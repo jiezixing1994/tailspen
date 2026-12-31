@@ -286,7 +286,7 @@ internal sealed class SelfCheck
         Press(DrawScan);
         PressWith(0x11, shift: true);
         Settle();
-        Check("the whiteboard opens", Soon(() => _app.Session.Surface == Surface.Board) && IsNearWhite(PixelAt(X(0.5), Y(-0.15))));
+        Check("the whiteboard opens", Soon(() => _app.Session.Surface == Surface.Board && IsNearWhite(PixelAt(X(0.5), Y(-0.15)))));
         PressWith(0x30, shift: true);
         Settle();
         Check("the blackboard opens", PixelAt(X(0.5), Y(0.5)) >> 16 < 40, Describe(0.5, 0.5));
