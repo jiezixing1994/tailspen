@@ -43,8 +43,33 @@ public sealed class Settings
 
     public bool GhostMode { get; set; }
     public bool TuckToolbar { get; set; } = true;
-    public double? ToolbarX { get; set; }
-    public double? ToolbarY { get; set; }
+
+    /// <summary>The edge the toolbar sits at, or null if it was dropped in the middle of the screen.</summary>
+    public DockEdge? Dock { get; set; } = DockEdge.Top;
+
+    /// <summary>Direction of a toolbar in the middle of the screen. At an edge, the edge decides.</summary>
+    public bool DockUpright { get; set; }
+
+    /// <summary>The middle of the bar in physical pixels, or null for the middle of the first monitor.</summary>
+    public double? DockX { get; set; }
+    public double? DockY { get; set; }
+
+    [JsonIgnore]
+    public bool IsDockUpright => Dock?.IsUpright() ?? DockUpright;
+
+    /// <summary>Turns the toolbar. At an edge it moves to a matching one.</summary>
+    public void TurnDock(bool upright)
+    {
+        if (upright == IsDockUpright) return;
+        if (Dock is null) DockUpright = upright;
+        else
+        {
+            Dock = upright ? DockEdge.Left : DockEdge.Top;
+            DockAt(null);
+        }
+    }
+
+    public void DockAt(InkPoint? center) => (DockX, DockY) = (center?.X, center?.Y);
 
     public bool Halo { get; set; }
     public uint HaloColor { get; set; } = 0xFFD60A;
@@ -116,6 +141,8 @@ public sealed class Settings
         QuickColors = [.. (QuickColors ?? []).Concat(DefaultColors.Skip(QuickColors?.Count ?? 0)).Take(DefaultColors.Count).Select(c => c & 0xFFFFFF)];
         Color &= 0xFFFFFF;
         HaloColor &= 0xFFFFFF;
+        if (Dock is { } edge && !Enum.IsDefined(edge)) Dock = DockEdge.Top;
+        if (DockX is null || DockY is null) DockAt(null);
         FadeSeconds = RepairFade(FadeSeconds);
 
         Presets = [.. (Presets ?? []).Concat(DefaultPresets.Skip(Presets?.Count ?? 0)).Take(DefaultPresets.Count)
@@ -144,6 +171,12 @@ public sealed class SettingsFile(string path)
         Converters = { new JsonStringEnumConverter() },
     };
 
+    /// <summary>
+    /// The file exists but another program kept it closed to us. Nothing is saved then, because that would
+    /// replace the user's good settings with defaults.
+    /// </summary>
+    public bool IsLocked { get; private set; }
+
     /// <summary>Never throws. A damaged file is set aside as "settings.broken.json" and defaults are used.</summary>
     /// <param name="problem">What went wrong, or null.</param>
     public Settings Load(out string? problem)
@@ -152,9 +185,15 @@ public sealed class SettingsFile(string path)
         try
         {
             if (!File.Exists(path)) return new Settings();
-            return (JsonSerializer.Deserialize<Settings>(File.ReadAllText(path), Options) ?? new Settings()).Repair();
+            return (JsonSerializer.Deserialize<Settings>(ReadPatiently(), Options) ?? new Settings()).Repair();
         }
-        catch (Exception e) when (e is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problem = e.Message;
+            IsLocked = true;
+            return new Settings();
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException)
         {
             problem = e.Message;
             try { File.Copy(path, Path.ChangeExtension(path, ".broken.json"), overwrite: true); }
@@ -163,9 +202,20 @@ public sealed class SettingsFile(string path)
         }
     }
 
+    /// <summary>A virus scanner or backup can hold the file for a moment just after signing in.</summary>
+    private string ReadPatiently()
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception e) when (attempt < 10 && (e is IOException or UnauthorizedAccessException)) { Thread.Sleep(100); }
+        }
+    }
+
     /// <summary>Writes a new file and swaps it in, so a crash cannot leave half a file.</summary>
     public void Save(Settings settings)
     {
+        if (IsLocked) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string fresh = path + ".new";
         File.WriteAllText(fresh, JsonSerializer.Serialize(settings, Options));

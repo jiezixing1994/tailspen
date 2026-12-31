@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -78,6 +79,15 @@ internal sealed class TextEditor : Window
         Close();
         if (hadKeyboard && _before != 0) Native.SetForegroundWindow(_before);
         _finished(text, new InkPoint(_at.X + size.Width, _at.Y + size.Height));
+    }
+
+    /// <summary>Alt+F4 would skip <see cref="Finish"/> and leave the session waiting for text for ever.</summary>
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_done) return;
+        e.Cancel = true;
+        Dispatcher.BeginInvoke(() => Finish(keep: true));
     }
 
     private void OnKey(object sender, KeyEventArgs e)

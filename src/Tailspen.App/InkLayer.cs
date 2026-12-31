@@ -42,7 +42,8 @@ internal sealed class InkLayer : FrameworkElement
         SetScale(1);
     }
 
-    public bool HasMarks => _visuals.Count > 0;
+    /// <summary>Every monitor's layer holds every mark, because marks can cross. This asks if any shows on this one.</summary>
+    public bool HasMarks => _visuals.Keys.Any(s => s.Overlaps(_monitor.X, _monitor.Y, _monitor.Width, _monitor.Height));
 
     protected override int VisualChildrenCount => 1;
     protected override Visual GetVisualChild(int index) => _root;

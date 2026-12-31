@@ -41,7 +41,7 @@ internal sealed class OptionsPanel : Border
         _fade.ValueChanged += (_, _) => { if (!_filling) app.Tools.SetFadeSeconds(Math.Round(_fade.Value * 2) / 2); };
         _fadeOn.Click += (_, _) => app.Tools.SetFade(_fadeOn.IsChecked == true);
         _dashed.Click += (_, _) => app.Tools.SetDashed(_dashed.IsChecked == true);
-        _picker.Picked += app.Tools.SetColor;
+        _picker.Picked += rgb => app.Tools.SetColor(rgb); // Tools is replaced when settings are reset
 
         var tool = new StackPanel { Width = 236, Margin = new Thickness(0, 0, 26, 0) };
         tool.Children.Add(_title);

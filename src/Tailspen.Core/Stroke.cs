@@ -72,6 +72,15 @@ public sealed class Stroke
         return Math.Clamp((start + after - now) / FadeDuration, 0, 1);
     }
 
+    /// <summary>True if any part of this mark may lie in the given area.</summary>
+    public bool Overlaps(double x, double y, double width, double height)
+    {
+        double reach = Style.Size / 2;
+        IEnumerable<InkPoint> all = Style.Tool == Tool.Text ? [_points[0], Tip] : Outline().Append(Tip);
+        double left = all.Min(p => p.X) - reach, right = all.Max(p => p.X) + reach, top = all.Min(p => p.Y) - reach, bottom = all.Max(p => p.Y) + reach;
+        return left < x + width && right > x && top < y + height && bottom > y;
+    }
+
     /// <summary>True if a round eraser of the given width touches this mark.</summary>
     public bool Touches(InkPoint p, double eraserSize)
     {

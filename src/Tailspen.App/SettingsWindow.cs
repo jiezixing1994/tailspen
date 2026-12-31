@@ -50,7 +50,8 @@ internal sealed class SettingsWindow : Window
         Switch("Start with Windows", S.StartWithWindows, on => { S.StartWithWindows = on; Autostart.Set(on); });
         Switch("Mouse wheel changes size while drawing", S.WheelChangesSize, on => S.WheelChangesSize = on);
         Switch("Show a short note by the cursor", S.ShowHints, on => S.ShowHints = on);
-        Switch("Tuck the toolbar away at the top edge", S.TuckToolbar, on => S.TuckToolbar = on);
+        Switch("Vertical toolbar", S.IsDockUpright, S.TurnDock);
+        Switch("Tuck the toolbar away at the screen edge", S.TuckToolbar, on => S.TuckToolbar = on);
         Switch("Ghost Mode: no toolbar, hotkeys only", S.GhostMode, on => S.GhostMode = on);
         Switch("Bright ring around the mouse", S.Halo, on => S.Halo = on);
         Swatches("Ring color", [S.HaloColor], (_, rgb) => S.HaloColor = rgb);

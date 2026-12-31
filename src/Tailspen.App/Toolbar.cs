@@ -9,24 +9,32 @@ using Tailspen.Core;
 namespace Tailspen.App;
 
 /// <summary>
-/// The toolbar. At the top edge it tucks away to a short line and comes back when the mouse reaches it.
-/// Dragged anywhere else it stays open. Icons grow under the mouse without moving their neighbors.
+/// The toolbar. It sits at any screen edge, upright at the left and right, and tucks away there to a short
+/// line until the mouse reaches it. Dropped in the middle of the screen it stays open. Icons grow under the
+/// mouse without moving their neighbors.
 /// </summary>
 internal sealed class Toolbar : FloatingWindow
 {
-    private const double Tile = 38, BarHeight = 50, Grow = 0.42, Reach = 70;
-    private const int SnapDistance = 24;
+    private const double Tile = 38, BarDepth = 50, Grow = 0.42, Reach = 70;
+    private const double BackRoom = 10, FrontRoom = 18, EndRoom = 14; // around the bar; icons grow into the front
+
+    /// <summary>A bar dragged with the mouse this close to an edge snaps to it.</summary>
+    private const double SnapDistance = 60;
     private static readonly TimeSpan TuckAfter = TimeSpan.FromSeconds(0.9), FirstLook = TimeSpan.FromSeconds(6);
 
-    /// <summary>How much of the top edge, around the line, opens a tucked toolbar.</summary>
-    private const double RevealWidth = 320;
+    /// <summary>How much of the screen edge, around the line, opens a tucked toolbar.</summary>
+    private const double RevealLength = 320;
 
     private readonly Controller _app;
     private readonly Action _openSettings;
     private readonly List<Item> _items = [];
-    private readonly StackPanel _row = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+    private readonly StackPanel _row = new();
+    private readonly List<(Border Mark, double Room)> _gaps = [];
     private readonly Border _bar;
-    private readonly Border _line;
+    private readonly Border _line = new()
+    {
+        CornerRadius = new CornerRadius(2), Background = Theme.Brush("Quiet"), Margin = new Thickness(3), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+    };
     private readonly StackPanel _open = new();
     private readonly Grid _all = new();
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(120) };
@@ -34,7 +42,10 @@ internal sealed class Toolbar : FloatingWindow
     private OptionsPanel? _options;
     private TimeSpan _keepOpenUntil;
     private (int X, int Y)? _dragFrom;
-    private (int X, int Y) _dragPlace;
+    private InkPoint _grip;             // from the middle of the bar to where the mouse holds it
+    private InkPoint? _dragCenter;
+    private DockEdge? _dragEdge;
+    private (DockEdge Back, double Fit)? _shaped;
     private bool _dragged;
     private Tool _lastShape = Tool.Box;
 
@@ -48,28 +59,21 @@ internal sealed class Toolbar : FloatingWindow
 
         _bar = new Border
         {
-            Height = BarHeight, Padding = new Thickness(5), CornerRadius = new CornerRadius(18), Background = Theme.Brush("Panel"),
-            BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), Child = _row, HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(14, 10, 14, 18), // room for icons that grow past the bar
+            Padding = new Thickness(5), CornerRadius = new CornerRadius(18), Background = Theme.Brush("Panel"),
+            BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1), Child = _row,
         };
-        _line = new Border
-        {
-            Width = 88, Height = 14, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
-            Visibility = Visibility.Collapsed, IsHitTestVisible = false,
-            Child = new Border { Width = 44, Height = 4, CornerRadius = new CornerRadius(2), Background = Theme.Brush("Quiet"), BorderBrush = Theme.Brush("Page"), Margin = new Thickness(0, 3, 0, 0), VerticalAlignment = VerticalAlignment.Top },
-        };
-
         AddTools();
         _open.Children.Add(_bar);
         _all.Children.Add(_open);
         _all.Children.Add(_line);
         Content = _all;
 
-        _bar.MouseMove += (_, e) => GrowNear(e.GetPosition(_row).X);
+        _bar.MouseMove += (_, e) => GrowNear(e.GetPosition(_row));
         _bar.MouseLeave += (_, _) => GrowNear(null);
         _bar.MouseLeftButtonDown += StartDrag;
         _bar.MouseMove += Drag;
         _bar.MouseLeftButtonUp += EndDrag;
+        _bar.LostMouseCapture += (_, _) => StopDrag();
         SizeChanged += (_, _) => Place();
         ContentRendered += (_, _) => Place(); // the first size can arrive before the window can be moved
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(Place);
@@ -77,6 +81,7 @@ internal sealed class Toolbar : FloatingWindow
         IsVisibleChanged += (_, _) => _watch.IsEnabled = IsVisible;
 
         _app.Refreshed += Refresh;
+        _app.ScreensReset += Place;
         _app.RaiseToolbar = Raise;
         _keepOpenUntil = _app.Now + FirstLook;
         Refresh();
@@ -93,7 +98,7 @@ internal sealed class Toolbar : FloatingWindow
     private void AddTools()
     {
         InkSession s = _app.Session;
-        Button(Icons.Cursor, "Cursor", Command.Leave, () => s.SetDrawing(false, _app.Now), () => !s.IsDrawing);
+        Button(Icons.Cursor, "Cursor", Command.Leave, _app.StopDrawing, () => !s.IsDrawing);
         Gap();
         AddTool(Tool.Pen, Command.Pen);
         AddTool(Tool.Highlighter, Command.Highlighter);
@@ -145,8 +150,8 @@ internal sealed class Toolbar : FloatingWindow
         }
         var face = new Border
         {
-            Width = Tile, Height = Tile, Margin = new Thickness(1, 0, 1, 0), CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = content,
-            Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0), RenderTransform = new ScaleTransform(1, 1),
+            Width = Tile, Height = Tile, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = content,
+            Cursor = Cursors.Hand, RenderTransform = new ScaleTransform(1, 1),
         };
         ToolTipService.SetInitialShowDelay(face, 700);
         face.ToolTipOpening += (_, _) => face.ToolTip = key is { } k ? $"{name}  ({_app.Settings.Keys[k].Name()})" : name;
@@ -160,9 +165,71 @@ internal sealed class Toolbar : FloatingWindow
         _items.Add(new Item(face, picture, isOn, enabled ?? (() => true), dot));
     }
 
-    private void Gap(double width = 13) => _row.Children.Add(width < 10
-        ? new Border { Width = width }
-        : new Border { Width = 1, Height = 22, Margin = new Thickness((width - 1) / 2, 8, (width - 1) / 2, 0), VerticalAlignment = VerticalAlignment.Top, Background = Theme.Brush("Line") });
+    /// <param name="room">Below 10 it is only a space, without a line in it.</param>
+    private void Gap(double room = 13)
+    {
+        var mark = new Border { Background = room < 10 ? Brushes.Transparent : Theme.Brush("Line") };
+        _gaps.Add((mark, room));
+        _row.Children.Add(mark);
+    }
+
+    /// <summary>Lays everything out for the edge the bar turns its back to.</summary>
+    /// <param name="fit">Below 1 the bar is drawn smaller, because the screen is shorter than the bar.</param>
+    private void Shape(DockEdge back, double fit)
+    {
+        if (_shaped == (back, fit)) return;
+        _shaped = (back, fit);
+        GrowNear(null);
+        bool upright = back.IsUpright();
+        _row.Orientation = upright ? Orientation.Vertical : Orientation.Horizontal;
+        (_bar.Width, _bar.Height) = upright ? (BarDepth, double.NaN) : (double.NaN, BarDepth);
+        _bar.HorizontalAlignment = upright ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        _bar.VerticalAlignment = upright ? VerticalAlignment.Center : VerticalAlignment.Top;
+        _bar.LayoutTransform = new ScaleTransform(fit, fit);
+        _bar.Margin = Around(back, BackRoom, FrontRoom, EndRoom);
+        foreach (Item i in _items)
+        {
+            i.Face.Margin = upright ? new Thickness(0, 1, 0, 1) : new Thickness(1, 0, 1, 0);
+            i.Face.RenderTransformOrigin = back switch
+            {
+                DockEdge.Top => new(0.5, 0), DockEdge.Bottom => new(0.5, 1), DockEdge.Left => new(0, 0.5), _ => new(1, 0.5),
+            };
+        }
+        foreach ((Border mark, double room) in _gaps)
+        {
+            (mark.Width, mark.Height) = upright ? (22, 1) : (1, 22);
+            double half = (room - 1) / 2;
+            mark.Margin = upright ? new Thickness(0, half, 0, half) : new Thickness(half, 0, half, 0);
+            mark.HorizontalAlignment = HorizontalAlignment.Center;
+            mark.VerticalAlignment = VerticalAlignment.Center;
+        }
+        (_line.Width, _line.Height) = upright ? (4, 44) : (44, 4);
+        _line.HorizontalAlignment = back switch { DockEdge.Left => HorizontalAlignment.Left, DockEdge.Right => HorizontalAlignment.Right, _ => HorizontalAlignment.Center };
+        _line.VerticalAlignment = back switch { DockEdge.Top => VerticalAlignment.Top, DockEdge.Bottom => VerticalAlignment.Bottom, _ => VerticalAlignment.Center };
+        _open.Orientation = upright ? Orientation.Horizontal : Orientation.Vertical;
+        ShowOptions();
+    }
+
+    /// <summary>The bar lies at its back edge and the options in front of it.</summary>
+    private void ShowOptions()
+    {
+        DockEdge back = _shaped?.Back ?? DockEdge.Top;
+        _open.Children.Clear();
+        _open.Children.Add(_bar);
+        if (_options is null) return;
+        _options.Margin = Around(back, 0, EndRoom, EndRoom);
+        _options.VerticalAlignment = back.IsUpright() ? VerticalAlignment.Center : VerticalAlignment.Top;
+        _options.HorizontalAlignment = HorizontalAlignment.Center;
+        _open.Children.Insert(back is DockEdge.Top or DockEdge.Left ? 1 : 0, _options);
+    }
+
+    private static Thickness Around(DockEdge back, double behind, double front, double ends) => back switch
+    {
+        DockEdge.Top => new(ends, behind, ends, front),
+        DockEdge.Bottom => new(ends, front, ends, behind),
+        DockEdge.Left => new(behind, ends, front, ends),
+        _ => new(front, ends, behind, ends),
+    };
 
     private void Refresh()
     {
@@ -195,16 +262,22 @@ internal sealed class Toolbar : FloatingWindow
             }
         }
         _options?.Refresh();
+        Place(); // the settings may have moved it
     }
 
-    /// <summary>Icons near the mouse grow downward. Nothing is laid out again, so nothing shifts.</summary>
-    private void GrowNear(double? mouse)
+    /// <summary>Icons near the mouse grow away from the screen edge. Nothing is laid out again, so nothing shifts.</summary>
+    private void GrowNear(Point? mouse)
     {
+        bool upright = _shaped?.Back.IsUpright() ?? false;
         foreach (Item i in _items)
         {
-            // The middle stays put while a tile is scaled, so it can be measured at any time.
-            double middle = i.Face.TransformToAncestor(_row).Transform(new Point(Tile / 2, 0)).X;
-            double near = mouse is { } x ? Math.Max(0, 1 - Math.Abs(x - middle) / Reach) : 0;
+            double near = 0;
+            if (mouse is { } p)
+            {
+                // Scaling leaves the middle of the back edge in place, so that can be measured at any time.
+                Point middle = i.Face.TransformToAncestor(_row).Transform(new Point(i.Face.RenderTransformOrigin.X * Tile, i.Face.RenderTransformOrigin.Y * Tile));
+                near = Math.Max(0, 1 - Math.Abs(upright ? p.Y - middle.Y : p.X - middle.X) / Reach);
+            }
             var scale = (ScaleTransform)i.Face.RenderTransform;
             scale.ScaleX = scale.ScaleY = 1 + Grow * near * near;
             Panel.SetZIndex(i.Face, near > 0.5 ? 2 : near > 0 ? 1 : 0);
@@ -213,28 +286,21 @@ internal sealed class Toolbar : FloatingWindow
 
     private void ToggleOptions()
     {
-        if (_options is null)
-        {
-            _options = new OptionsPanel(_app) { Margin = new Thickness(14, 0, 14, 14) };
-            _open.Children.Add(_options);
-        }
-        else
-        {
-            _open.Children.Remove(_options);
-            _options = null;
-        }
+        _options = _options is null ? new OptionsPanel(_app) : null;
+        ShowOptions();
         Refresh();
     }
 
     // --- Tucking away
 
-    private bool AtTopEdge => _app.Settings.ToolbarY is null;
+    private bool AtEdge => _app.Settings.Dock is not null;
     private bool IsTucked => _line.Visibility == Visibility.Visible;
 
     private void Untuck()
     {
         _line.Visibility = Visibility.Collapsed;
         _open.Visibility = Visibility.Visible;
+        Raise();
         _keepOpenUntil = _app.Now + TimeSpan.FromTicks(Math.Max(TuckAfter.Ticks, (_keepOpenUntil - _app.Now).Ticks));
     }
 
@@ -250,16 +316,27 @@ internal sealed class Toolbar : FloatingWindow
             return;
         }
         (int x, int y) = Screens.Mouse;
+        Int32Rect m = Screens.At(x, y);
         Point p = PointFromScreen(new Point(x, y));
-        if (p.Y is >= 0 and < 3 && Math.Abs(p.X - ActualWidth / 2) < RevealWidth / 2) Untuck();
+        if (_shaped is not { } shape) return;
+        (double depth, double along) = shape.Back switch
+        {
+            DockEdge.Top => (p.Y, p.X - ActualWidth / 2),
+            DockEdge.Bottom => (ActualHeight - p.Y, p.X - ActualWidth / 2),
+            DockEdge.Left => (p.X, p.Y - ActualHeight / 2),
+            _ => (ActualWidth - p.X, p.Y - ActualHeight / 2),
+        };
+        // Beside a taskbar there is no edge to push the mouse against, so the line itself has to be easy to hit.
+        double reach = Screens.Free(m) == new Area(m.X, m.Y, m.Width, m.Height) ? 3 : 9;
+        if (depth >= 0 && depth <= reach && Math.Abs(along) < RevealLength / 2) Untuck();
     }
 
     private void TuckIfIdle()
     {
         (int x, int y) = Screens.Mouse;
         Point p = PointFromScreen(new Point(x, y));
-        bool over = p.X >= 0 && p.X <= ActualWidth && p.Y >= -20 && p.Y <= ActualHeight;
-        if (over || _options is not null || !AtTopEdge || !_app.Settings.TuckToolbar || _dragFrom is not null)
+        bool over = p.X >= -20 && p.X <= ActualWidth + 20 && p.Y >= -20 && p.Y <= ActualHeight + 20;
+        if (over || _options is not null || !AtEdge || !_app.Settings.TuckToolbar || _dragFrom is not null)
         {
             _keepOpenUntil = TimeSpan.FromTicks(Math.Max(_keepOpenUntil.Ticks, (_app.Now + TuckAfter).Ticks));
             return;
@@ -272,31 +349,47 @@ internal sealed class Toolbar : FloatingWindow
 
     // --- Place
 
-    /// <summary>
-    /// The saved place is the middle of the top side, in physical pixels, so the toolbar grows evenly when
-    /// options open. No saved height means it sits at the top edge.
-    /// </summary>
+    /// <summary>Puts the bar where the settings say, or where the mouse holds it.</summary>
     private void Place()
     {
-        if (Handle == 0 || ActualWidth == 0) return;
-        Int32Rect first = Screens.All()[0];
-        double middle = _app.Settings.ToolbarX ?? first.X + first.Width / 2.0;
-        double top = _app.Settings.ToolbarY ?? first.Y;
-        // A monitor may have gone since the place was saved.
-        Int32Rect m = Screens.At((int)middle, (int)top + 5);
-        double width = ActualWidth * Scale;
-        if (AtTopEdge) top = m.Y;
-        double left = Math.Clamp(middle - width / 2, m.X, Math.Max(m.X, m.X + m.Width - width));
-        top = Math.Clamp(top, m.Y, m.Y + m.Height - BarHeight * Scale);
-        MoveTo((int)left, (int)top);
+        if (Handle == 0) return;
+        Settings now = _app.Settings;
+        bool dragged = _dragCenter is not null;
+        // A monitor may have gone since the place was saved. Then this gives the first one.
+        Int32Rect monitor = dragged ? Screens.At(Screens.Mouse.X, Screens.Mouse.Y)
+            : now is { DockX: { } sx, DockY: { } sy } ? Screens.At((int)sx, (int)sy) : Screens.All()[0];
+        Area screen = Screens.Free(monitor);
+        InkPoint center = _dragCenter ?? (now is { DockX: { } x, DockY: { } y } ? new(x, y) : new(screen.X + screen.Width / 2, screen.Y + screen.Height / 2));
+        DockEdge? edge = dragged ? _dragEdge : now.Dock;
+        DockEdge back = Docking.Back(edge, now.IsDockUpright, center, screen);
+
+        double full = _items.Count * (Tile + 2) + _gaps.Sum(g => g.Room) + 12 + 2 * EndRoom;
+        double fit = Math.Min(1, (back.IsUpright() ? screen.Height : screen.Width) / Scale / full);
+        Shape(back, fit);
+        UpdateLayout();
+        if (ActualWidth == 0) return;
+        double depth = (BackRoom + BarDepth * fit / 2) * Scale;
+        InkPoint corner = Docking.Corner(back, edge is not null, center, depth, ActualWidth * Scale, ActualHeight * Scale, screen);
+        MoveTo((int)corner.X, (int)corner.Y);
+    }
+
+    private InkPoint BarCenter
+    {
+        get
+        {
+            Point p = _bar.PointToScreen(new Point(_bar.ActualWidth / 2, _bar.ActualHeight / 2));
+            return new(p.X, p.Y);
+        }
     }
 
     private void StartDrag(object sender, MouseButtonEventArgs e)
     {
         _dragged = false;
         _dragFrom = Screens.Mouse;
-        Point corner = PointToScreen(new Point(0, 0));
-        _dragPlace = ((int)corner.X, (int)corner.Y);
+        InkPoint middle = BarCenter;
+        _grip = new(_dragFrom.Value.X - middle.X, _dragFrom.Value.Y - middle.Y);
+        // At once, or a quick drag would leave the bar behind. SubTree lets the buttons still see their clicks.
+        Mouse.Capture(_bar, CaptureMode.SubTree);
     }
 
     private void Drag(object sender, MouseEventArgs e)
@@ -304,7 +397,7 @@ internal sealed class Toolbar : FloatingWindow
         if (_dragFrom is not { } from) return;
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            _dragFrom = null;
+            StopDrag();
             return;
         }
         (int x, int y) = Screens.Mouse;
@@ -312,22 +405,32 @@ internal sealed class Toolbar : FloatingWindow
         if (!_dragged)
         {
             _dragged = true;
-            _bar.CaptureMouse();
+            if (_options is not null) ToggleOptions();
         }
-        MoveTo(_dragPlace.X + x - from.X, _dragPlace.Y + y - from.Y);
+        bool wasUpright = _app.Settings.IsDockUpright;
+        _dragEdge = Docking.EdgeNear(new(x, y), Screens.Free(Screens.At(x, y)), SnapDistance * Scale);
+        // Away from the edges it keeps the direction it had last.
+        _app.Settings.DockUpright = _dragEdge?.IsUpright() ?? wasUpright;
+        _app.Settings.Dock = _dragEdge;
+        if (_app.Settings.IsDockUpright != wasUpright) _grip = new(0, 0); // turned: hold it by the middle
+        _dragCenter = new(x - _grip.X, y - _grip.Y);
+        Place();
     }
 
     private void EndDrag(object sender, MouseButtonEventArgs e)
     {
-        _dragFrom = null;
-        if (!_dragged) return;
+        StopDrag();
         _bar.ReleaseMouseCapture();
-        Point corner = PointToScreen(new Point(0, 0));
-        Int32Rect m = Screens.At(Screens.Mouse.X, Screens.Mouse.Y);
-        _app.Settings.ToolbarX = corner.X + ActualWidth * Scale / 2;
-        _app.Settings.ToolbarY = corner.Y - m.Y < SnapDistance ? null : corner.Y;
+    }
+
+    /// <summary>Keeps the place it was dragged to. Also runs if Windows took the mouse away mid-drag.</summary>
+    private void StopDrag()
+    {
+        _dragFrom = null;
+        if (_dragCenter is null) return;
+        _dragCenter = null;
+        _app.Settings.DockAt(BarCenter);
         _app.ApplySettings();
-        Place();
     }
 
     /// <summary>For pictures in the documentation: open, with or without the options.</summary>

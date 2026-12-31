@@ -224,13 +224,13 @@ public class ToolTests
     [Fact] public void Settings_survive_a_restart()
     {
         string path = Path.Combine(Directory.CreateTempSubdirectory().FullName, "settings.json");
-        var a = new Settings { Color = 0x112233, FadeSeconds = 12, ToolbarX = 40.5 };
+        var a = new Settings { Color = 0x112233, FadeSeconds = 12, DockX = 40.5, DockY = 40.5 };
         a.Keys[Command.Pen] = new(0x33, Alt: true);
         a.Presets[1] = a.Presets[1] with { Size = 11 };
         new SettingsFile(path).Save(a);
         Settings b = new SettingsFile(path).Load(out string? problem);
         Assert.Null(problem);
-        Assert.Equal((0x112233u, 12, 40.5), (b.Color, b.FadeSeconds, b.ToolbarX));
+        Assert.Equal((0x112233u, 12, 40.5), (b.Color, b.FadeSeconds, b.DockX));
         Assert.Equal(new KeyChoice(0x33, Alt: true), b.Keys[Command.Pen]);
         Assert.Equal(11, b.Presets[1].Size);
         Assert.Equal(a.QuickColors, b.QuickColors);

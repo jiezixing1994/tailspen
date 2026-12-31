@@ -61,6 +61,10 @@ internal sealed class ScreenWindow : Window
         Place();
     }
 
+    /// <summary>Puts it above every other window, including other always-on-top ones.</summary>
+    public void Raise() =>
+        Native.SetWindowPos(_handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
+
     public void SetCloaked(bool cloaked) => Native.DwmSetWindowAttribute(_handle, Native.DWMWA_CLOAK, cloaked ? 1 : 0, sizeof(int));
 
     /// <summary>Live screen only: decides whether the mouse draws or goes to the app underneath.</summary>

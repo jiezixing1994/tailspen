@@ -156,6 +156,7 @@ public sealed class InkSession
     public void EnvironmentChanged(TimeSpan now)
     {
         ResetInput(now);
+        Changed?.Invoke(); // a mark cut short still belongs to the screen being left
         while (Surface != Surface.Live) LeaveSurface(now);
         Changed?.Invoke();
     }
@@ -201,8 +202,7 @@ public sealed class InkSession
     {
         if (ActiveStroke is null && !IsErasing) return;
         FinishMark(now);
-        LeaveIfAsked(now);
-        Changed?.Invoke();
+        FinishLeaving(now);
     }
 
     /// <param name="end">Bottom right of the text as measured on screen, so the eraser can find it.</param>
@@ -216,8 +216,7 @@ public sealed class InkSession
             stroke.Finish(end);
             Document.Add(stroke, now);
         }
-        LeaveIfAsked(now);
-        Changed?.Invoke();
+        FinishLeaving(now);
     }
 
     public void Undo(TimeSpan now) { if (!IsBusy && Document.Undo(now)) Changed?.Invoke(); }
@@ -243,6 +242,15 @@ public sealed class InkSession
     {
         _leaveWhenIdle = true;
         if (!IsBusy) LeaveIfAsked(now);
+    }
+
+    /// <summary>Reports the finished mark before leaving, so a frozen screen is complete when it is saved.</summary>
+    private void FinishLeaving(TimeSpan now)
+    {
+        Changed?.Invoke();
+        if (!_leaveWhenIdle) return;
+        LeaveIfAsked(now);
+        Changed?.Invoke();
     }
 
     private void LeaveIfAsked(TimeSpan now)

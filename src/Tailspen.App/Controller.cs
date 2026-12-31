@@ -23,7 +23,9 @@ internal sealed class Controller : IDisposable
     private readonly DispatcherTimer _fade = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly DispatcherTimer _boardWatch = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly SettingsFile _file;
+    private readonly List<Task> _recaps = [];
 
     private List<ScreenWindow> _live = [];
     private List<ScreenWindow> _frozen = [];
@@ -34,6 +36,7 @@ internal sealed class Controller : IDisposable
     private bool _drawingKeysOn;
     private bool _keysSuspended;
     private bool _temporarySettings;
+    private bool _drawingLive;
 
     /// <summary>A problem the user should know about.</summary>
     public event Action<string>? Problem;
@@ -41,8 +44,9 @@ internal sealed class Controller : IDisposable
     /// <summary>The tool, color, mode or a setting changed.</summary>
     public event Action? Refreshed;
 
-    public Controller(SettingsFile file, Settings settings)
+    public Controller(SettingsFile file, Settings settings, bool temporarySettings = false)
     {
+        _temporarySettings = temporarySettings;
         _file = file;
         Tools = new ToolBox(settings);
         Tools.Changed += OnToolsChanged;
@@ -54,6 +58,7 @@ internal sealed class Controller : IDisposable
             foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Now);
         };
         _save.Tick += (_, _) => SaveNow();
+        _boardWatch.Tick += (_, _) => SetDrawingKeys(WantDrawingKeys);
 
         OpenLiveWindows();
         RegisterKeys();
@@ -75,6 +80,12 @@ internal sealed class Controller : IDisposable
     public bool FrozenVisible { get; private set; }
     public bool IsCapturing { get; private set; }
 
+    /// <summary>Monitors may have changed. Everything that has a place on them should check it.</summary>
+    public event Action? ScreensReset;
+
+    /// <summary>True while a check runs on settings that are not the user's.</summary>
+    public bool HasTemporarySettings => _temporarySettings;
+
     /// <summary>Set by the toolbar, so it can stay above windows that open later.</summary>
     public Action RaiseToolbar { get; set; } = () => { };
 
@@ -95,7 +106,7 @@ internal sealed class Controller : IDisposable
                 ApplySettings();
                 Tell(Settings.GhostMode ? "Ghost Mode: toolbar hidden" : "Toolbar shown");
                 break;
-            case Command.Leave: Session.Escape(Now); break;
+            case Command.Leave: StopDrawing(); break;
             case Command.Pen: Tools.Select(Tool.Pen); break;
             case Command.Highlighter: Tools.Select(Tool.Highlighter); break;
             case Command.Area: Tools.Select(Tool.Area); break;
@@ -114,14 +125,34 @@ internal sealed class Controller : IDisposable
             case Command.FadeOnOff: Tools.SetFade(!Settings.Fade); break;
             case Command.FadeTime: Tools.ToggleFadeTime(Now); break;
             case >= Command.Preset1 and <= Command.Preset5: Tools.UsePreset(command - Command.Preset1); break;
-            case Command.Whiteboard: Session.ToggleBoard(BoardColor.White, Now); break;
-            case Command.Blackboard: Session.ToggleBoard(BoardColor.Black, Now); break;
+            case Command.Whiteboard: ToggleBoard(BoardColor.White); break;
+            case Command.Blackboard: ToggleBoard(BoardColor.Black); break;
             case Command.Screenshot: TakeScreenshot(); break;
             case Command.Halo:
                 Settings.Halo = !Settings.Halo;
                 ApplySettings();
                 break;
         }
+    }
+
+    /// <summary>Esc and the toolbar's cursor button: one step back toward the live screen.</summary>
+    public void StopDrawing()
+    {
+        _editor?.Finish(keep: true);
+        Session.Escape(Now);
+    }
+
+    /// <summary>All the way back, for windows such as Settings that a frozen screen or board would cover.</summary>
+    public void BackToLive()
+    {
+        _editor?.Finish(keep: true);
+        Session.EnvironmentChanged(Now);
+    }
+
+    private void ToggleBoard(BoardColor color)
+    {
+        _editor?.Finish(keep: true); // the text belongs to the screen it was typed on
+        Session.ToggleBoard(color, Now);
     }
 
     /// <summary>A tool picked on the toolbar: also turns drawing on, because that is what the click was for.</summary>
@@ -234,7 +265,22 @@ internal sealed class Controller : IDisposable
             : _hotkeys.Add(command, key, () => Run(command));
     }
 
-    private bool WantDrawingKeys => !_keysSuspended && (_picker is not null || Session.IsDrawing && Session.TypingAt is null);
+    private bool WantDrawingKeys => !_keysSuspended && (_picker is not null || Session.IsDrawing && Session.TypingAt is null && !MouseIsBesideBoard);
+
+    /// <summary>
+    /// A board on one monitor leaves the others usable, so someone may be typing there. The letters are
+    /// theirs until the mouse comes back to the board.
+    /// </summary>
+    private bool MouseIsBesideBoard
+    {
+        get
+        {
+            if (Session.Surface != Surface.Board || _board.Count == 0) return false;
+            (int x, int y) = Screens.Mouse;
+            Int32Rect here = Screens.At(x, y);
+            return _board.All(w => w.Monitor != here);
+        }
+    }
 
     private void SetDrawingKeys(bool on)
     {
@@ -325,8 +371,24 @@ internal sealed class Controller : IDisposable
     {
         if (!Settings.Recap) return;
         string folder = Path.Combine(Settings.RecapFolder, DateTime.Now.ToString("yyyy-MM-dd"));
+        _recaps.RemoveAll(t => t.IsCompleted);
         foreach (ScreenWindow w in windows.Where(w => w.Ink.HasMarks))
-            _ = Pictures.SaveAsync(w.Ink.ToImage(), folder, DateTime.Now.ToString("HH-mm-ss"));
+            _recaps.Add(Save(Pictures.SaveAsync(w.Ink.ToImage(), folder, DateTime.Now.ToString("HH-mm-ss"))));
+
+        async Task Save(Task<string?> picture)
+        {
+            // Not resumed on the interface thread, because quitting waits there for this.
+            if (await picture.ConfigureAwait(false) is null)
+                _ = _dispatcher.BeginInvoke(() => Problem?.Invoke($"A lesson picture could not be saved in {folder}. Check the folder in Settings."));
+        }
+    }
+
+    /// <summary>Call before the windows close: keeps the lesson picture of a screen that is still frozen, and the settings.</summary>
+    public void PrepareToQuit()
+    {
+        BackToLive();
+        if (_save.IsEnabled) SaveNow();
+        Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(4)); // the watchdog ends a longer wait
     }
 
     // --- Screenshots
@@ -393,12 +455,21 @@ internal sealed class Controller : IDisposable
 
         // Until the still is on screen the live windows act for it, so no click slips through to the app.
         bool standIn = Session.Surface == Surface.Frozen && !FrozenVisible;
-        foreach (ScreenWindow w in _live) w.SetDrawing(standIn || Session.Surface == Surface.Live && Session.IsDrawing);
+        bool drawLive = standIn || Session.Surface == Surface.Live && Session.IsDrawing;
+        if (drawLive && !_drawingLive)
+        {
+            // An always-on-top player opened later would otherwise cover the ink.
+            foreach (ScreenWindow w in _live) w.Raise();
+            RaiseFloating();
+        }
+        _drawingLive = drawLive;
+        foreach (ScreenWindow w in _live) w.SetDrawing(drawLive);
         Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
         Show(_frozen, Session.FrozenInk);
         Show(_board, Session.BoardInk);
 
         SetDrawingKeys(WantDrawingKeys);
+        _boardWatch.IsEnabled = Session.Surface == Surface.Board && _board.Count < _live.Count;
         _fade.IsEnabled = Session.LiveInk.HasFadingStrokes;
         if (!Session.IsDrawing) HideRings();
         Refreshed?.Invoke();
@@ -522,9 +593,11 @@ internal sealed class Controller : IDisposable
     private void ResetScreens() => _dispatcher.BeginInvoke(() =>
     {
         _picker?.Cancel();
-        Session.EnvironmentChanged(Now);
+        _media.Forget(); // the video should not start playing behind the lock screen
+        BackToLive();
         OpenLiveWindows();
         Sync();
+        ScreensReset?.Invoke();
     });
 
     private static async Task FramesAsync(int count)
@@ -546,6 +619,7 @@ internal sealed class Controller : IDisposable
         SystemEvents.PowerModeChanged -= OnPowerChanged;
         if (_save.IsEnabled) SaveNow();
         _fade.Stop();
+        _boardWatch.Stop();
         _hotkeys.Dispose();
     }
 }

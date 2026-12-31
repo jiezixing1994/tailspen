@@ -58,7 +58,7 @@ internal abstract class FloatingWindow : Window
     public void Raise()
     {
         if (Handle != 0 && IsVisible)
-            Native.SetWindowPos(Handle, Native.HWND_TOP, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
+            Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
     }
 
     public void SetCloaked(bool cloaked)

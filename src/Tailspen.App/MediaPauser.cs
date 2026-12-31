@@ -34,6 +34,13 @@ internal sealed class MediaPauser
         if (player?.GetPlaybackInfo().PlaybackStatus == Status.Paused) await player.TryPlayAsync();
     });
 
+    /// <summary>Leaves the video paused.</summary>
+    public void Forget() => Queue(() =>
+    {
+        _paused = null;
+        return Task.CompletedTask;
+    });
+
     /// <summary>One at a time and in order, so a quick freeze and unfreeze cannot leave the video paused.</summary>
     private void Queue(Func<Task> step)
     {

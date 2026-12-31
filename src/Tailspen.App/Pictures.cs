@@ -15,13 +15,11 @@ internal static class Pictures
         try
         {
             Directory.CreateDirectory(folder);
-            string path = Path.Combine(folder, name + ".png");
-            for (int i = 2; File.Exists(path); i++) path = Path.Combine(folder, $"{name} ({i}).png");
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(picture));
-            using FileStream file = File.Create(path);
+            using FileStream file = CreateNew(folder, name);
             png.Save(file);
-            return path;
+            return file.Name;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -29,6 +27,17 @@ internal static class Pictures
             return null;
         }
     });
+
+    /// <summary>Never opens an existing file, even one that another save creates at this moment.</summary>
+    private static FileStream CreateNew(string folder, string name)
+    {
+        for (int i = 1; ; i++)
+        {
+            string path = Path.Combine(folder, i == 1 ? $"{name}.png" : $"{name} ({i}).png");
+            try { return new FileStream(path, FileMode.CreateNew); }
+            catch (IOException) when (File.Exists(path)) { }
+        }
+    }
 
     public static bool Copy(BitmapSource picture)
     {

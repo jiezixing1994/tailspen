@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using Tailspen.Core;
 
 namespace Tailspen.App;
 
@@ -18,6 +19,16 @@ internal static class Screens
             return true;
         }, 0);
         return found;
+    }
+
+    /// <summary>The part of a monitor that the Windows taskbar leaves free.</summary>
+    public static Area Free(Int32Rect monitor)
+    {
+        var info = new Native.MONITORINFO { Size = Marshal.SizeOf<Native.MONITORINFO>() };
+        nint handle = Native.MonitorFromPoint(new Native.POINT { X = monitor.X + monitor.Width / 2, Y = monitor.Y + monitor.Height / 2 }, 2);
+        if (!Native.GetMonitorInfo(handle, ref info)) return new(monitor.X, monitor.Y, monitor.Width, monitor.Height);
+        Native.RECT r = info.Work;
+        return new(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
     }
 
     public static (int X, int Y) Mouse => Native.GetCursorPos(out Native.POINT p) ? (p.X, p.Y) : (0, 0);

@@ -23,13 +23,19 @@ internal static class Program
         catch (Exception e)
         {
             Log.Write("Could not run: " + e);
-            MessageBox.Show($"tailspen has to close because of an error:\n\n{e.Message}\n\nDetails are in {Log.Folder}", "tailspen");
+            // Our windows can cover every monitor. Take them away first, or the message would be out of reach behind them.
+            if (Application.Current is { } app)
+                foreach (Window w in app.Windows) w.Hide();
+            MessageBox.Show($"tailspen has to close because of an error:\n\n{e.Message}\n\nDetails are in {Log.Folder}", "tailspen",
+                MessageBoxButton.OK, MessageBoxImage.Error, MessageBoxResult.OK, MessageBoxOptions.DefaultDesktopOnly); // shown above everything
             return 3;
         }
     }
 
     private static int Run(string[] args)
     {
+        if (args.Length > 1 && args[0] == CheckTarget.Argument) return CheckTarget.Run(int.Parse(args[1]));
+
         using var single = new Mutex(true, @"Local\tailspen", out bool first);
         if (!first)
         {
@@ -44,9 +50,10 @@ internal static class Program
         var file = new SettingsFile(Path.Combine(Log.Folder, "settings.json"));
         string? damaged = null;
         Settings settings = checking ? new Settings() : file.Load(out damaged);
-        if (damaged is not null) Log.Write("Settings were damaged and have been reset: " + damaged);
+        if (damaged is not null) Log.Write("Settings could not be read: " + damaged);
 
-        using var controller = new Controller(file, settings);
+        using var controller = new Controller(file, settings, temporarySettings: checking);
+        if (settings.StartWithWindows) Autostart.Set(true); // the program may have been moved since
         SettingsWindow? settingsWindow = null;
         var toolbar = new Toolbar(controller, OpenSettings);
         using var tray = new Forms.NotifyIcon { Icon = MakeIcon(), Text = "tailspen", Visible = true };
@@ -63,6 +70,7 @@ internal static class Program
                 File.WriteAllText(args[1], report);
                 app.Shutdown(passed ? 0 : 1);
             }
+            else if (file.IsLocked) Tell("Your settings are in use by another program, so tailspen started with the usual ones. Changes made now are not kept.");
             else if (damaged is not null) Tell("Your settings could not be read, so tailspen started fresh. The old file is kept beside the new one.");
             else if (controller.ConflictingKeys.Count > 0)
                 Tell("Another app already uses: " + string.Join(", ", controller.ConflictingKeys.Select(c => settings.Keys[c].Name())) + ". You can change keys in Settings.");
@@ -74,14 +82,15 @@ internal static class Program
         menu.Items.Add("Show or hide the toolbar", null, (_, _) => controller.Run(Command.GhostMode));
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         menu.Items.Add("Run self-check...", null, async (_, _) => await CheckFromMenu(controller, toolbar));
-        menu.Items.Add("Quit", null, (_, _) => app.Shutdown());
+        menu.Items.Add("Quit", null, (_, _) => { controller.PrepareToQuit(); app.Shutdown(); });
+        app.SessionEnding += (_, _) => controller.PrepareToQuit();
         tray.ContextMenuStrip = menu;
 
         return app.Run();
 
         void OpenSettings()
         {
-            controller.Session.SetDrawing(false, controller.Now);
+            controller.BackToLive();
             if (settingsWindow is null)
             {
                 settingsWindow = new SettingsWindow(controller);
@@ -94,7 +103,7 @@ internal static class Program
 
     private static async Task CheckFromMenu(Controller controller, Toolbar toolbar)
     {
-        if (MessageBox.Show("The self-check moves your mouse for about a minute. Please don't touch the mouse or keyboard until the report opens.\n\nStart now?",
+        if (MessageBox.Show("The self-check moves your mouse for about a minute. Please don't touch the mouse or keyboard until the report opens. It also replaces what you last copied.\n\nStart now?",
                 "tailspen", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         (_, string report) = await SelfCheck.RunAsync(controller, toolbar, null);
         Directory.CreateDirectory(Log.Folder);

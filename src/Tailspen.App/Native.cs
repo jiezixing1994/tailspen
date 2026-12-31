@@ -117,6 +117,28 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetForegroundWindow(nint hwnd);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MONITORINFO
+    {
+        public int Size;
+        public RECT Monitor, Work;
+        public uint Flags;
+    }
+
+    [LibraryImport("user32")]
+    public static partial nint MonitorFromPoint(POINT point, uint otherwise);
+
+    [LibraryImport("user32", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
+
+    [LibraryImport("user32", EntryPoint = "GetWindowTextW")]
+    public static unsafe partial int GetWindowText(nint hwnd, char* text, int size);
+
+    [LibraryImport("user32", EntryPoint = "PostMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool PostMessage(nint hwnd, int message, nint wParam, nint lParam);
+
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
