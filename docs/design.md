@@ -35,7 +35,61 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **The toolbar asks for the mouse position on a timer.** Mouse events do not arrive over see-through pixels.
 - **A watchdog ends the program if its interface hangs for about 6 seconds.** A hung window over the whole screen would lock the user out.
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
-- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. The League client does not take part, so replays there are not paused.
+- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. It is not used when a followed replay or video is in view and playing.
+
+## Ground zones
+
+`GroundZone.cs` holds all of it. A zone keeps the `GroundView` it was drawn under: the middle of the picture, the distance from the eye to it, and the tilt. The outline is made on a flat ground and projected to the screen. Drawing, the eraser and the monitor check use that one outline.
+
+- **56 degrees down and a 40 degree view from top to bottom** are League's normal camera. Riot does not publish them. They come from two independent open replay tools, and a ring League itself drew in a screenshot fits within 3% (there is a test for it).
+- **No zoom is needed.** League zooms by moving the camera, which scales the picture but keeps the shape of a circle.
+- **Sizes are lengths on the ground,** given as pixels in the middle of the picture. So one size covers the same ground everywhere and looks smaller at the top.
+- **The picture** is League's window if its replay is in view and holds the mouse, otherwise the monitor. `TopWindow.Area` includes a title bar, and a video inside a page is smaller than the monitor, so zones are slightly off there. A board has no ground: `GroundView.Flat`.
+- **Under 6 pixels of movement is a click.** A hand never holds the mouse quite still.
+- **Shift does not straighten zones,** because Shift picks the tool and may still be down.
+- **The eraser takes only the edge,** as with boxes. Rubbing out an arrow must not take the zone around it.
+- **Only files with a zone are format 2.** An older tailspen leaves those alone and can still use the others. Settings have no such number: an older tailspen does not know the new tools, keeps the file as `settings.broken.json` and starts with its defaults.
+- **The tilt is saved with each mark,** so League's real camera (`/replay/render`) can be used later without changing the files.
+
+## Replays and videos
+
+```
+League          -> LeagueReplay               \
+                                               -> ReplayState -> ReplayLink.Tick -> InkSession.UseReplay, SetReplayTime
+Chrome and Edge -> WindowsMedia -> VideoClock /
+```
+
+Both sources are an `IClock` with a thread of its own. They read the time ten times a second and never change a state once it is given out. `ReplayLink` keeps the drawings of both loaded and gives the session a replay document in place of the ordinary live one. In the code, "replay" means either of the two unless it says League.
+
+`LeagueReplay` asks Riot's Replay API on this computer. `ReplayDrawings` recognizes the replay, loads its marks and saves them. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
+
+- **Frozen screen:** it uses the same document with its time held, so nothing is copied and undo carries over. A mark drawn there with fading off still ends after 3 seconds, or it would cover the rest of the replay.
+- **Nothing fades while the replay stands still.** Half-faded marks return to full strength, or a freeze could hold an almost invisible one.
+- **Clearing a mark that stays** ends it at that time instead of removing it. It was useful earlier in the replay.
+- **Undo** skips changes the user cannot see, unless they are under 10 seconds old. It never lets one step of a mark overtake another step of the same mark.
+- **Ordinary ink keeps fading behind a replay,** so old marks do not pop up when the replay closes.
+- **The document only changes on the live screen with no mark under way.** If League closes during a freeze, the marks are let go after it.
+- **Nothing is saved before the replay is recognized and its file is loaded.** Otherwise a new mark could replace an old file. Marks drawn before that are kept and join the loaded ones.
+- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored. If League has not said who played after 10 seconds, the exact length alone has to do, in a file named `unknown-...`. If League says it later, those drawings move to the replay's own file. Two replays of the same length (to 0.1 second) share an `unknown` file, so they then show and delete each other's drawings. A moved `unknown` file is kept as `.moved`. If a replay has both its own file and an `unknown` one, the second only joins when League names the players late.
+- **What the user looks at** (`ReplayLink.Look`) is checked four times a second, and again when a mark or freeze starts. Without that, a mark drawn right after switching programs was saved in the replay. The window under the mouse decides. With the mouse elsewhere, the last one stays until its middle is covered. A mark made elsewhere is an ordinary one.
+- **A freeze belongs to what was in view,** also for marks on another monitor's still.
+- **A busy file is tried again,** while loading, saving and for 5 seconds after the replay was closed. Only a file from a newer tailspen is left alone for good.
+- **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
+- **Another program in front of League:** marks are ordinary there. `TopWindows` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never looks the process up. Only windows built like a browser's are asked which program they belong to.
+- **The certificate check is off for this connection only.** League signs its own, and the address is always this computer.
+
+### Videos
+
+Windows keeps a list of what is playing, for the media keys. `WindowsMedia` reads it and `VideoClock` decides, from plain data, which video is open.
+
+- **Only Chrome and Edge count.** They name their window after the tab in front, and that is how the video's window is found. Windows does not tell which window plays. Music from other programs never counts.
+- **Chromium shares a position only when something changes.** In between, the time is worked out from the last one and the speed. Measured: 0.08 seconds ahead while playing, exact when paused.
+- **A new name or length has to stay the same for half a second.** They change one after the other, and the drawings of one video could open on the next.
+- **Recognizing:** a code made from name and channel, plus the length. Files have no channel and need the exact length, because many are called `1.mp4`. The names are not stored. Videos have a folder of their own, so they never mix with replays.
+- **A browser shares one thing at a time.** Music started in another tab takes the place of the video. Every order looks the video up again first, so it cannot reach another tab.
+- **At the end Chromium stops sharing the video.** The drawings stay until the tab goes, and the time is the end.
+- **A length that grows as fast as time passes** is a live stream, which has no fixed time to tie marks to. It can be followed once it has stopped growing for a minute and is not at its end.
+- **Chromium shares nothing that has no sound,** or that never played with sound on.
 
 ## Docking
 
@@ -43,12 +97,12 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 
 ## Testing
 
-- `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking.
+- `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking, and the League connection against a stand-in with HTTPS.
 - `tailspen.exe --self-check REPORT [PICTURES]`: the real program with real input and screen pixels, against a second process that stands in for the player. It ends by listing what it does not cover.
 
 It can also run on Linux under Wine 9 as a normal user, with a compositor. First turn off 3D drawing in Wine, in the registry: `HKCU\Software\Microsoft\Avalon.Graphics`, `DisableHWAcceleration` = 1 (DWORD). With it on, Wine's 3D layer now and then turns the drawing sheet solid black, or deadlocks inside Linux's display library while the screen is copied. Neither happened in 206 freezes with it off.
 
-Three checks fail there: "releasing the key", "tapping" and "clicks go through ink". Wine does not report the state of simulated keys. Releasing, tapping and clicking through work there with real key events, sent with `xdotool`. Quitting also hangs until the watchdog ends it, and windows can take a second or more to close.
+Three checks fail there: "releasing the key", "tapping" and "clicks go through ink". Wine does not report the state of simulated keys. Releasing, tapping and clicking through work there with real key events, sent with `xdotool`. Quitting also hangs until the watchdog ends it, and hiding or closing a window can block the program for 2 seconds. The message pill hides itself, so a tap of the draw key just then counts as a hold; wait about 4 seconds after a message before testing that.
 
 Wine accepts the call that hides our windows from the screen copy (cloaking) but ignores it. So only the wait below keeps live ink out of a frozen picture there.
 
@@ -58,8 +112,13 @@ Use `FramesAsync`, for two reasons. WPF raises its rendering event several times
 
 ## Not proven yet
 
-tailspen has not run on real Windows. Unknown until it does: the speed goal (95% of ink on screen within 30 ms), typing over another program, several monitors with different scaling, drawing over the League client, and how fast it quits.
+On GitHub's Windows machine all checks pass, and so did a run with real Chrome and Edge, a video file, and a stand-in for League. Still unknown, because it needs the user's PC:
+
+- **Speed.** GitHub's machine misses the goal (95% of ink on screen within 30 ms) with up to 61 ms. Reading one pixel there already takes 16 ms, sometimes 29, and drawing without WPF or tailspen takes 32. So the goal cannot be met there. WPF adds up to one more screen refresh now and then. Our see-through sheet was no slower than an ordinary window.
+- **YouTube itself.** It did not play on that machine. Also what it shares during advertisements.
+- **League itself:** whether the player list is available in replays, how exactly a seek lands, and whether the reported length is the same every time.
+- Several monitors with different scaling, and how fast tailspen quits.
 
 ## Later
 
-Marks tied to the replay clock. Riot's Replay API can report and set the time of an opened replay when it is enabled in `game.cfg`. Marks already have their own clock, so this needs a new source of time and storage, not a new ink model.
+Marks that follow League's camera need the camera's place and angle, from `/replay/render`. Firefox shares its time too, but GitHub's machine has no sound device and Firefox shared nothing there, so it was not measured.

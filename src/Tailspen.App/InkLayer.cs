@@ -105,11 +105,11 @@ internal sealed class InkLayer : FrameworkElement
         if (_visuals.TryGetValue(stroke, out StrokeVisual? visual)) visual.Update();
     }
 
-    public void UpdateFading(TimeSpan now)
+    public void UpdateFading(InkDocument ink, TimeSpan now)
     {
         foreach ((Stroke stroke, StrokeVisual visual) in _visuals)
         {
-            double opacity = stroke.Fade(now) * stroke.Style.Opacity;
+            double opacity = ink.Fade(stroke, now) * stroke.Style.Opacity;
             if (visual.Opacity != opacity) visual.Opacity = opacity;
         }
     }
@@ -122,6 +122,18 @@ internal sealed class InkLayer : FrameworkElement
         dc.DrawEllipse(null, new Pen(EdgeBrush, 3), new(p.X, p.Y), size / 2, size / 2);
         dc.DrawEllipse(null, new Pen(Brushes.White, 1.2), new(p.X, p.Y), size / 2, size / 2);
     }
+
+    /// <summary>Shows the zone a click would place, lying on the ground.</summary>
+    public void ShowZone(IReadOnlyList<InkPoint> edge)
+    {
+        using DrawingContext dc = _overlay.RenderOpen();
+        Geometry shape = Theme.Frozen<Geometry>(new PathGeometry([Closed(edge)]));
+        dc.DrawGeometry(null, new Pen(EdgeBrush, 3), shape);
+        dc.DrawGeometry(null, new Pen(Brushes.White, 1.2), shape);
+    }
+
+    private static PathFigure Closed(IReadOnlyList<InkPoint> edge) =>
+        new(new(edge[0].X, edge[0].Y), [new PolyLineSegment(edge.Skip(1).Select(p => new Point(p.X, p.Y)), true)], closed: true);
 
     /// <summary>Screenshot: dims everything outside the chosen area.</summary>
     public void ShowSelection(Rect? area)
@@ -148,6 +160,9 @@ internal sealed class InkLayer : FrameworkElement
     private sealed class StrokeVisual : ContainerVisual
     {
         private const int PiecePoints = 32;
+
+        /// <summary>A zone's inside, so the fight in it stays readable. Its rim is almost solid.</summary>
+        private const double ZoneFill = 0.22, ZoneRim = 0.9;
 
         private readonly Stroke _stroke;
         private readonly InkStyle _style;
@@ -185,6 +200,7 @@ internal sealed class InkLayer : FrameworkElement
             if (_done) return;
             if (_style.Tool == Tool.Text) DrawText();
             else if (_style.Tool == Tool.Step) DrawStep();
+            else if (_style.Tool.IsOnGround()) DrawZone();
             else if (_style.Tool.IsFreehand()) DrawFreehand();
             else Paint(_edgeTail, _inkTail, Shape(), TipOf(At(_stroke.Points[0])));
             _done = _stroke.IsFinished;
@@ -335,6 +351,24 @@ internal sealed class InkLayer : FrameworkElement
             Geometry outline = text.BuildGeometry(At(_stroke.Points[0]));
             using (DrawingContext dc = _edgeTail.RenderOpen()) dc.DrawGeometry(null, Solid(EdgeBrush, 3), outline);
             using (DrawingContext dc = _inkTail.RenderOpen()) dc.DrawGeometry(_brush, null, outline);
+        }
+
+        private void DrawZone()
+        {
+            PathFigure outer = Closed(_stroke.ZoneEdge(inner: false)), inner = Closed(_stroke.ZoneEdge(inner: true));
+            using (DrawingContext dc = _edgeTail.RenderOpen())
+            {
+                dc.PushOpacity(0.5);
+                dc.DrawGeometry(null, Solid(EdgeBrush, 2 * EdgeWidth), Theme.Frozen(new PathGeometry([outer, inner])));
+            }
+            using (DrawingContext dc = _inkTail.RenderOpen())
+            {
+                dc.PushOpacity(ZoneFill);
+                dc.DrawGeometry(_brush, null, Theme.Frozen(new PathGeometry([inner])));
+                dc.Pop();
+                dc.PushOpacity(ZoneRim);
+                dc.DrawGeometry(_brush, null, Theme.Frozen(new PathGeometry([outer, inner], FillRule.EvenOdd, null)));
+            }
         }
 
         private void DrawStep()

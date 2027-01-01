@@ -18,7 +18,7 @@ internal sealed class OptionsPanel : Border
     private readonly Slider _size = new(), _fade = new() { Minimum = Settings.MinFade, Maximum = Settings.MaxFade };
     private readonly TextBlock _sizeText = Theme.Text("", 12, "Quiet"), _fadeText = Theme.Text("", 12, "Quiet"), _title = Theme.Text("", 14, strong: true);
     private readonly CheckBox _fadeOn = new() { Content = Theme.Text("Fade") }, _dashed = new() { Content = Theme.Text("Dashed") };
-    private readonly StackPanel _shapes = Row(), _tips = Row(), _presets = Row();
+    private readonly StackPanel _shapes = Row(), _zones = Row(), _tips = Row(), _presets = Row();
     private readonly FrameworkElement _tipsLabel = Label("Line end");
     private bool _filling;
 
@@ -34,6 +34,8 @@ internal sealed class OptionsPanel : Border
 
         foreach (Tool shape in new[] { Tool.Line, Tool.Box, Tool.Ellipse })
             _shapes.Children.Add(Choice(shape, "shape", Icons.Show(shape switch { Tool.Line => Icons.Line, Tool.Box => Icons.Box, _ => Icons.Ellipse }, 18), shape.Name(), () => app.Use(shape)));
+        foreach (Tool zone in new[] { Tool.GroundCircle, Tool.GroundPath })
+            _zones.Children.Add(Choice(zone, "zone", Icons.Show(Toolbar.IconOf(zone), 18), zone.Name(), () => app.Use(zone)));
         foreach (LineTip tip in Enum.GetValues<LineTip>())
             _tips.Children.Add(Choice(tip, "tip", TipPicture(tip), TipName(tip), () => app.Tools.SetTip(tip)));
 
@@ -46,6 +48,7 @@ internal sealed class OptionsPanel : Border
         var tool = new StackPanel { Width = 236, Margin = new Thickness(0, 0, 26, 0) };
         tool.Children.Add(_title);
         tool.Children.Add(_shapes);
+        tool.Children.Add(_zones);
         tool.Children.Add(Pair("Size", _sizeText));
         tool.Children.Add(_size);
         tool.Children.Add(_dashed);
@@ -81,6 +84,8 @@ internal sealed class OptionsPanel : Border
         _title.Text = shape ? "Shapes" : tool.Name();
         _shapes.Visibility = Show(shape);
         Check(_shapes, tool);
+        _zones.Visibility = Show(tool.IsOnGround());
+        Check(_zones, tool);
 
         _size.Minimum = min;
         _size.Maximum = max;

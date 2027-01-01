@@ -47,9 +47,9 @@ internal sealed class Toolbar : FloatingWindow
     private DockEdge? _dragEdge;
     private (DockEdge Back, double Fit)? _shaped;
     private bool _dragged;
-    private Tool _lastShape = Tool.Box;
+    private Tool _lastShape = Tool.Box, _lastZone = Tool.GroundCircle;
 
-    private sealed record Item(Border Face, FrameworkElement? Icon, Func<bool> IsOn, Func<bool> IsEnabled, Ellipse? InkDot);
+    private sealed record Item(Border Face, FrameworkElement? Icon, Func<bool> IsOn, Func<bool> IsEnabled, Ellipse? InkDot, bool ForReplay);
 
     public Toolbar(Controller app, Action openSettings) : base(clickThrough: false, hiddenFromStudents: true)
     {
@@ -90,7 +90,8 @@ internal sealed class Toolbar : FloatingWindow
     public static Geometry IconOf(Tool tool) => tool switch
     {
         Tool.Pen => Icons.Pen, Tool.Highlighter => Icons.Highlighter, Tool.Area => Icons.Area, Tool.Arrow => Icons.Arrow, Tool.Line => Icons.Line,
-        Tool.Box => Icons.Box, Tool.Ellipse => Icons.Ellipse, Tool.Text => Icons.Text, Tool.Step => Icons.Step, _ => Icons.Eraser,
+        Tool.Box => Icons.Box, Tool.Ellipse => Icons.Ellipse,
+        Tool.GroundCircle => Icons.GroundCircle, Tool.GroundPath => Icons.GroundPath, Tool.Text => Icons.Text, Tool.Step => Icons.Step, _ => Icons.Eraser,
     };
 
     // --- Contents
@@ -105,14 +106,19 @@ internal sealed class Toolbar : FloatingWindow
         AddTool(Tool.Area, Command.Area);
         AddTool(Tool.Arrow, Command.Arrow);
         Button(Icons.Shapes, "Shapes", Command.Box, () => PickTool(_lastShape, IsShape(_app.Tools.Tool)), () => s.IsDrawing && IsShape(_app.Tools.Tool), ink: true);
+        Button(Icons.GroundCircle, "Ground zones", Command.GroundCircle, () => PickTool(_lastZone, _app.Tools.Tool.IsOnGround()), () => s.IsDrawing && _app.Tools.Tool.IsOnGround(), ink: true);
         AddTool(Tool.Text, Command.Text);
         AddTool(Tool.Step, Command.Step);
         AddTool(Tool.Eraser, Command.Eraser);
         Gap();
         Button(null, "Color and look", Command.NextColor, ToggleOptions, () => _options is not null);
         Button(Icons.Timer, "Fading ink", Command.FadeOnOff, () => _app.Tools.SetFade(!_app.Settings.Fade), () => _app.Settings.Fade);
+        // Only there while a replay or video is open.
+        Button(Icons.Previous, "Go to the previous drawing", Command.PreviousDrawing, () => _app.Run(Command.PreviousDrawing), () => false, forReplay: true);
+        Button(Icons.Replay, "Keep drawings with their moment", Command.KeepWithReplay, () => _app.Run(Command.KeepWithReplay), () => _app.Replay.IsKeeping, forReplay: true);
+        Button(Icons.Next, "Go to the next drawing", Command.NextDrawing, () => _app.Run(Command.NextDrawing), () => false, forReplay: true);
         Gap();
-        Button(Icons.Undo, "Undo", Command.Undo, () => s.Undo(_app.Now), () => false);
+        Button(Icons.Undo, "Undo", Command.Undo, _app.Undo, () => false);
         Button(Icons.Redo, "Redo", Command.Redo, () => s.Redo(_app.Now), () => false);
         Gap(8);
         Button(Icons.Clear, "Clear", Command.Clear, () => s.Clear(_app.Now), () => false, enabled: () => s.Document.Strokes.Count > 0);
@@ -137,7 +143,7 @@ internal sealed class Toolbar : FloatingWindow
         else _app.Use(already ? _app.Tools.Tool : tool);
     }
 
-    private void Button(Geometry? icon, string name, Command? key, Action click, Func<bool> isOn, Func<bool>? enabled = null, bool ink = false, Action? right = null)
+    private void Button(Geometry? icon, string name, Command? key, Action click, Func<bool> isOn, Func<bool>? enabled = null, bool ink = false, Action? right = null, bool forReplay = false)
     {
         var content = new Grid();
         FrameworkElement? picture = icon is null ? null : Icons.Show(icon);
@@ -162,7 +168,7 @@ internal sealed class Toolbar : FloatingWindow
         face.MouseLeftButtonUp += (_, e) => { if (!_dragged && (enabled?.Invoke() ?? true)) click(); };
         if (right is not null) face.MouseRightButtonUp += (_, _) => right();
         _row.Children.Add(face);
-        _items.Add(new Item(face, picture, isOn, enabled ?? (() => true), dot));
+        _items.Add(new Item(face, picture, isOn, enabled ?? (() => true), dot, forReplay));
     }
 
     /// <param name="room">Below 10 it is only a space, without a line in it.</param>
@@ -246,10 +252,12 @@ internal sealed class Toolbar : FloatingWindow
             Untuck();
         }
         if (IsShape(_app.Tools.Tool)) _lastShape = _app.Tools.Tool;
+        if (_app.Tools.Tool.IsOnGround()) _lastZone = _app.Tools.Tool;
         _colorDot.Fill = Theme.Ink(_app.Settings.Color);
         _colorDot.Stroke = Theme.Brush("Quiet");
         foreach (Item i in _items)
         {
+            i.Face.Visibility = !i.ForReplay || _app.Replay.IsConnected ? Visibility.Visible : Visibility.Collapsed;
             bool on = i.IsOn(), hover = i.Face.IsMouseOver;
             i.Face.Background = on ? Theme.Brush("Pressed") : hover ? Theme.Brush("Hover") : Brushes.Transparent;
             i.Face.BorderBrush = Theme.Brush("Line");
@@ -270,7 +278,7 @@ internal sealed class Toolbar : FloatingWindow
     private void GrowNear(Point? mouse)
     {
         bool upright = _shaped?.Back.IsUpright() ?? false;
-        foreach (Item i in _items)
+        foreach (Item i in _items.Where(i => i.Face.Visibility == Visibility.Visible))
         {
             double near = 0;
             if (mouse is { } p)
@@ -365,7 +373,7 @@ internal sealed class Toolbar : FloatingWindow
         DockEdge? edge = dragged ? _dragEdge : now.Dock;
         DockEdge back = Docking.Back(edge, now.IsDockUpright, center, screen);
 
-        double full = _items.Count * (Tile + 2) + _gaps.Sum(g => g.Room) + 12 + 2 * EndRoom;
+        double full = _items.Count(i => i.Face.Visibility == Visibility.Visible) * (Tile + 2) + _gaps.Sum(g => g.Room) + 12 + 2 * EndRoom;
         double fit = Math.Min(1, (back.IsUpright() ? screen.Height : screen.Width) / Scale / full);
         Shape(back, fit);
         UpdateLayout();
