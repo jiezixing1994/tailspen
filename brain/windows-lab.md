@@ -13,3 +13,7 @@ Wine is the quicker stand-in for trying the app by hand and looking at it:
 - Keep the program compressed when publishing. An uncompressed single file does not start there. Start it with an almost empty environment; a `LANG` variable made it crash.
 - It ignores the wish to be left out of screen copies, so a frozen picture can contain the toolbar. That is not a bug in the app.
 - Hiding a window blocks it for about two seconds and mixes up the keys and clicks sent meanwhile. Wait after such a step.
+
+Speed differs from machine to machine and run to run there: the same program gave 95% within 47 ms on one machine and 62 ms on another. Compare two versions only in one job, in turns, several times each.
+
+After starting the program, wait a few seconds before sending a key. Before that the keys are not ours yet, and nothing happens.
