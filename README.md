@@ -4,7 +4,9 @@ Draw on the screen while you coach. Works over replays, videos and web pages on 
 
 ## Start
 
-Open `tailspen.exe`. There is nothing to install. It is unsigned, so Windows may warn the first time: choose **More info**, then **Run anyway**. Its icon sits near the clock; quit from there.
+Open `tailspen.exe`. There is nothing to install. It is unsigned, so Windows may warn the first time: choose **More info**, then **Run anyway**. Its icon sits near the clock: click it to bring up the toolbar, right-click it to quit. Starting tailspen a second time also brings up the toolbar.
+
+The first start shows a card with the keys. Open it again with F1 while you draw, or with the keyboard button on the toolbar.
 
 ## Draw
 
@@ -13,6 +15,7 @@ Open `tailspen.exe`. There is nothing to install. It is unsigned, so Windows may
 | Hold `` ` `` (above Tab) | Draw until you let go |
 | Tap `` ` `` | Keep drawing on, tap again to stop |
 | Ctrl + `` ` `` | Freeze the screen to draw on a still, again to return |
+| Alt + `` ` `` | Bring back the last frozen drawing, again to return |
 | Ctrl + Shift + `` ` `` | Hide or show the toolbar (Ghost Mode) |
 | Alt + 0 | Record a lesson: open the card, start, stop |
 | Alt + 9 | Pause the recording, or go on |
@@ -31,8 +34,11 @@ These work only while you draw, so they type normally the rest of the time:
 | V, B | Box, ellipse | Shift + S | Screenshot |
 | Shift + G | Ground circle | Shift + V | Ground path |
 | Mouse wheel | Size | Shift + D | Ring around the mouse |
+| Right mouse button | Erase while it is held | F1 | The keys |
 
-Hold Shift while drawing a line, box or ellipse to keep it straight, square or round. Every key can be changed in Settings.
+Ctrl + Z and Ctrl + Y work too. The pointer shows the color and size you draw with.
+
+Hold Shift while drawing a line, box or ellipse to keep it straight, square or round. Every key can be changed in Settings. If the new key already belongs to something else, the two trade keys.
 
 ## Ground zones
 
@@ -92,7 +98,8 @@ One video with the screen, your drawings and your voice, to send to the person y
 ## Good to know
 
 - Marks fade on the live screen and stay on a frozen one.
-- Click the tool you are using to see its size, color, line and presets.
+- A frozen drawing is not lost when you leave it. tailspen keeps the last one until you leave a newer one with marks or quit. Turn on **Lesson recap** to keep a picture of all of them.
+- Click the tool you are using to see its size, color, line and presets. They close when you draw.
 - Drag the toolbar to any edge. It stands upright at the left and right, and tucks away until the mouse reaches it. In the middle of the screen it stays open.
 - **Lesson recap** (Settings) saves every frozen drawing to a folder for the day.
 - Full-screen games must run in borderless or windowed mode for ink to show.

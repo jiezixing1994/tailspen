@@ -19,10 +19,11 @@ The surface is Live, Frozen or Board. On Live the input mode is Pointer (mouse g
 | Draw key up, otherwise | Pointer | ignored | ignored |
 | Freeze key | Frozen; live ink moves across and stops fading | Live | one step back |
 | Board key | Board; live ink is covered on the board's monitor and its clock stops | Board; still kept underneath | same color: one step back. Other color: switches |
-| Esc or cursor button | Pointer | Live; the still is dropped | what the board covered |
+| Last drawing key | Frozen, with the last still and its marks; live ink waits | a still that was brought back: Live. Otherwise only a note | only a note |
+| Esc or cursor button | Pointer | Live; a still with marks becomes the last one | what the board covered |
 | Monitor change, lock, sleep | Pointer | Live | Live |
 
-Leaving never happens in the middle of a mark. It waits for the mouse button, or for the text to be finished.
+Leaving never happens in the middle of a mark. It waits for the mouse buttons, or for the text to be finished. Esc first closes the keys card or the toolbar's options, if they are open.
 
 ## Choices that are easy to undo by mistake
 
@@ -33,9 +34,29 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **Before a freeze the live ink is taken down, our windows are cloaked and two frames are flushed.** Otherwise the ink would be baked into the still and could not be erased.
 - **The session reports a finished mark before it leaves a surface.** The recap is taken at that moment and must be complete.
 - **The toolbar asks for the mouse position on a timer.** Mouse events do not arrive over see-through pixels.
+- **The pointer is a real Windows cursor** (`InkCursor`). One drawn on the sheet would be a frame or two behind the hand. Its size is the ink's size in physical pixels and is never scaled. Windows only changes the pointer when the mouse moves, so turning drawing on or off sets the mouse to where it already is.
+- **One mouse button owns a mark** (`ScreenWindow`). The mark ends where that button came up, but it is reported only when both are up. Drawing may stop at that moment, and the app underneath would get the release of a button it never saw go down.
+- **The right button erases with the eraser's size,** set when it goes down. The wheel waits meanwhile.
+- **Notes go away when a mark starts,** and the toolbar does not open or fade during one. Nothing may compete with ink.
+- **The note's window stays open** and only its content hides. Showing a window again can flash its old picture.
+- **The toolbar does not open while a mouse button is down.** Someone is dragging a window or the video's time bar to the edge. While drawing, its whole length opens it, but the mouse has to be there for two looks.
+- **Ctrl + Z, Ctrl + Y and Ctrl + Shift + Z go by letter,** the other keys by place. On a German keyboard the place of Z holds a Y.
+- **Keys that work outside drawing never get a plain letter** (`Settings.CanHave`), also not through a trade. They would take it away from every other program.
 - **A watchdog ends the program if its interface hangs for about 6 seconds.** A hung window over the whole screen would lock the user out.
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
 - **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. It is not used when a followed replay or video is in view and playing.
+
+## The last frozen drawing
+
+Leaving a frozen screen with marks, by Esc or because the computer is locked, keeps its ink in `InkSession.LastFrozen` and its pictures in `Controller._still`. Alt + ` shows both again.
+
+- **The ink keeps its undo steps,** because it is the same document.
+- **Live ink waits beneath it,** as it does beneath a board, and its time starts again afterwards.
+- **It works over a replay or video too.** `IsRecalled` makes the session use the kept ink instead of the replay's.
+- **A frozen replay does not become the last drawing.** Its marks are saved with their moment already.
+- **An empty frozen screen does not replace it.** One that came back and was cleared is forgotten.
+- **It needs the same monitors.** Otherwise it is kept, and a note says why.
+- **It is only in memory,** about 8 MB for each full HD monitor. Lesson recap is the way to keep pictures on disk. It does not save a drawing twice if nothing changed.
 
 ## Ground zones
 
