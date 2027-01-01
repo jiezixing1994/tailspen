@@ -64,13 +64,13 @@ internal sealed unsafe partial class VideoFile : IDisposable
     }
 
     /// <param name="picture">Must not be changed afterwards: the encoder reads it later.</param>
-    public void WritePicture(nint picture, TimeSpan at)
+    public void WritePicture(nint picture, TimeSpan at, TimeSpan length)
     {
         fixed (Guid* kind = &Graphics.Texture)
         {
             Com.Check(MFCreateDXGISurfaceBuffer(kind, picture, 0, 0, out nint buffer), "Writing a picture");
             SetLength(buffer, _width * _height * 4);
-            Write(_video, buffer, at, TimeSpan.FromSeconds(1.0 / FramesPerSecond));
+            Write(_video, buffer, at, length);
         }
     }
 
@@ -85,6 +85,8 @@ internal sealed unsafe partial class VideoFile : IDisposable
         SetLength(buffer, bytes);
         Write(_sound, buffer, at, TimeSpan.FromSeconds((double)samples.Length / Channels / SoundRate));
     }
+
+    public void Gap(TimeSpan at) => ((delegate* unmanaged<nint, int, long, int>)Com.Method(_writer, 7))(_writer, _video, at.Ticks);
 
     public void Finish() => Com.Check(((delegate* unmanaged<nint, int>)Com.Method(_writer, 11))(_writer), "Finishing the video file");
 
