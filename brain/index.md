@@ -3,6 +3,9 @@
 ## Plans
 - [[plans/index]]
 
+## Ways of working
+- [[windows-lab]]
+
 ## Principles
 - [[principles]]
 - [[principles/boundary-discipline]]
