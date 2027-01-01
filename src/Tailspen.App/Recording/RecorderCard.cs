@@ -100,6 +100,7 @@ internal sealed class RecorderCard : FloatingWindow
         {
             case Face.None or Face.Saved: Open(); break;
             case Face.Choices: Start(); break;
+            case Face.Starting: _recorder?.Stop(); break; // changed their mind
             case Face.Running: Stop(); break;
         }
     }
@@ -131,6 +132,12 @@ internal sealed class RecorderCard : FloatingWindow
         r.Pause();
         _problem = "Paused because the computer was locked or asleep.";
         if (_face == Face.Running) ShowRunning();
+    }
+
+    /// <summary>Takes the card away, unless a lesson is being recorded.</summary>
+    public void CloseChoices()
+    {
+        if (_face is Face.Choices or Face.Saved) CloseCard();
     }
 
     /// <summary>For quitting: ends a recording and waits for its file.</summary>
@@ -244,8 +251,9 @@ internal sealed class RecorderCard : FloatingWindow
         _problem = "";
         EndTryOut();
         _face = Face.Starting;
-        var middle = new Native.POINT { X = _screen.X + _screen.Width / 2, Y = _screen.Y + _screen.Height / 2 };
-        var recorder = new Recorder(new(middle, microphone.Length > 0 ? microphone : null, S.RecordComputerSound, S.RecordSmall, S.LessonFolder));
+        S.LastLessonFolder = S.LessonFolder;
+        string screen = Screens.NameAt(_screen.X + _screen.Width / 2, _screen.Y + _screen.Height / 2) ?? "";
+        var recorder = new Recorder(new(screen, microphone.Length > 0 ? microphone : null, S.RecordComputerSound, S.RecordSmall, S.LessonFolder));
         _recorder = recorder;
         ShowRunning();
         try

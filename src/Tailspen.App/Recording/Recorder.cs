@@ -4,9 +4,9 @@ using Tailspen.Core.Recording;
 
 namespace Tailspen.App.Recording;
 
-/// <param name="Monitor">A point on the monitor to record.</param>
+/// <param name="Monitor">The name of the monitor to record, from <see cref="Screens.NameAt"/>.</param>
 /// <param name="Microphone">Its id, or null to record no voice.</param>
-internal sealed record LessonOptions(Native.POINT Monitor, string? Microphone, bool ComputerSound, bool Small, string Folder);
+internal sealed record LessonOptions(string Monitor, string? Microphone, bool ComputerSound, bool Small, string Folder);
 
 /// <param name="Files">Usually one. More if the recording had to go on in another file.</param>
 internal sealed record Lesson(IReadOnlyList<string> Files, TimeSpan Length, string? Problem);
@@ -112,9 +112,9 @@ internal sealed class Recorder
 
     private void UpdateSources()
     {
-        bool paused = IsPaused;
         lock (_sources)
         {
+            bool paused = IsPaused; // asked in here, or an older answer could open the microphone again
             Set(ref _voice, _options.Microphone is not null && !_muted && !paused && !_closed, _options.Microphone, Voice);
             Set(ref _computer, _options.ComputerSound && !paused && !_closed, null, Computer);
         }
@@ -130,6 +130,13 @@ internal sealed class Recorder
         }
     }
 
+    /// <summary>For good.</summary>
+    private void CloseSources()
+    {
+        lock (_sources) _closed = true;
+        UpdateSources();
+    }
+
     private void Hear(int source, ReadOnlySpan<float> sound, TimeSpan at)
     {
         lock (_gate)
@@ -142,7 +149,8 @@ internal sealed class Recorder
     {
         try
         {
-            CheckSpace();
+            Directory.CreateDirectory(_options.Folder);
+            if (!HasSpace()) throw new InvalidOperationException("The disk with your lessons folder is almost full.");
             UpdateSources();
             if (VoiceSource is { } voice && !Opens(voice.Opened, out string why))
                 throw new InvalidOperationException(why);
@@ -153,18 +161,24 @@ internal sealed class Recorder
                 TimeSpan before = Length;
                 try
                 {
-                    RecordFile(useCard);
-                    if (!_stop) _problem = "The screen changed its size, so the video goes on in another file.";
+                    End end = RecordFile(useCard);
+                    if (_stop) break;
+                    _problem = end switch
+                    {
+                        End.NoSpace => "The disk is almost full, so the recording was ended and saved.",
+                        End.Slept => "The computer stood still for a while, so the video goes on in another file.",
+                        _ => "The screen changed its size, so the video goes on in another file.",
+                    };
+                    if (end == End.NoSpace) break;
                 }
                 catch (Exception e) when (!_started.Task.IsCompleted && failures == 2) { throw new InvalidOperationException("The screen could not be recorded. " + Explain(e), e); }
-                catch (EndOfSpaceException) { _problem = "The disk is almost full, so the recording was ended and saved."; break; }
                 catch (MonitorGoneException) when (_started.Task.IsCompleted) { _problem = "The recorded screen was disconnected, so the recording was ended and saved."; break; }
                 catch (Exception e)
                 {
                     Log.Write($"Recording failed{(useCard ? " with the graphics card" : "")}: {e}");
                     useCard = false; // Windows' own encoder is slower but works everywhere
                     failures = Length - before > TimeSpan.FromSeconds(10) ? 1 : failures + 1;
-                    _problem = failures == 3 ? "The recording ended early. " + Explain(e) : _files.Count > 0 ? "Recording was interrupted, so the video goes on in another file." : null;
+                    _problem = _stop ? "The very end may be missing. " + Explain(e) : failures == 3 ? "The recording ended early. " + Explain(e) : _files.Count > 0 ? "Recording was interrupted, so the video goes on in another file." : null;
                 }
             }
         }
@@ -175,8 +189,7 @@ internal sealed class Recorder
         }
         finally
         {
-            lock (_sources) _closed = true;
-            UpdateSources();
+            CloseSources();
             var lesson = new Lesson(_files, Length, _problem);
             _started.TrySetException(new InvalidOperationException("Stopped before it began."));
             _finished.SetResult(lesson);
@@ -205,29 +218,30 @@ internal sealed class Recorder
         _ => e.Message,
     };
 
-    private sealed class EndOfSpaceException : Exception;
+    private enum End { Stopped, ScreenChanged, Slept, NoSpace }
+
+    /// <summary>Longer than any delay while writing. The computer was asleep, even if Windows did not say so before.</summary>
+    private const int SleepPictures = 30 * VideoFormat.FramesPerSecond;
+
     private sealed class MonitorGoneException() : Exception("The recorded screen is gone.");
 
-    private void CheckSpace()
+    private bool HasSpace()
     {
-        Directory.CreateDirectory(_options.Folder);
         long free;
         try { free = new DriveInfo(Path.GetFullPath(_options.Folder)).AvailableFreeSpace; }
-        catch (ArgumentException) { return; } // a folder on the network
-        if (free >= LeastSpace) return;
-        if (_started.Task.IsCompleted) throw new EndOfSpaceException();
-        throw new InvalidOperationException("The disk with your lessons folder is almost full.");
+        catch (ArgumentException) { return true; } // a folder on the network
+        return free >= LeastSpace;
     }
 
     /// <summary>Writes one file until <see cref="Stop"/> or until the monitor changes. Whatever happens, the file is finished.</summary>
-    private void RecordFile(bool useCard)
+    private End RecordFile(bool useCard)
     {
         string path = LessonFiles.New(_options.Folder, DateTime.Now);
-        bool wrote = false;
+        long pictures = 0; // how long the file is, in pictures
         try
         {
             using var graphics = new Graphics();
-            nint monitor = Native.MonitorFromPoint(_options.Monitor, 0);
+            nint monitor = Screens.Handle(_options.Monitor);
             if (monitor == 0) throw new MonitorGoneException(); // never record another one without being asked
             using var screen = new ScreenSource(graphics, monitor);
             int width = screen.Width & ~1, height = screen.Height & ~1;
@@ -239,31 +253,32 @@ internal sealed class Recorder
                 _time = new RecordingTime(SoundSource.Now);
                 if (_paused || _stop) _time.Pause(SoundSource.Now);
             }
-            Write(screen, graphics, file, width, height, path, ref wrote);
+            End end = Write(screen, graphics, file, width, height, path, ref pictures);
             file.Finish();
+            return end;
         }
         finally
         {
             lock (_gate)
             {
-                Interlocked.Add(ref _before, _time?.Length(SoundSource.Now).Ticks ?? 0);
+                Interlocked.Add(ref _before, pictures * TimeSpan.TicksPerSecond / VideoFormat.FramesPerSecond);
                 _time = null;
             }
-            if (File.Exists(path) && (wrote || new FileInfo(path).Length < 1000))
+            if (File.Exists(path))
             {
                 if (LessonFiles.Finish(path, out Mp4Finisher.Result? result, out string? problem) is { } video) _files.Add(video);
-                if (problem is not null) Log.Write("The video stays in pieces: " + problem);
+                if (problem is not null) Log.Write($"{path} was not finished: {problem}");
                 if (result is { } r && Math.Abs(r.SoundOff.TotalSeconds) > 0.5) Log.Write($"Sound and picture differ in length by {r.SoundOff.TotalSeconds:F2} s.");
             }
         }
     }
 
-    private void Write(ScreenSource screen, Graphics graphics, VideoFile file, int width, int height, string path, ref bool wrote)
+    private End Write(ScreenSource screen, Graphics graphics, VideoFile file, int width, int height, string path, ref long next)
     {
         nint picture = 0;
         int shown = -1;
-        long next = 0;
         long checkAt = 0;
+        End end = End.Stopped;
         try
         {
             while (!_stop && !screen.HasEnded)
@@ -276,6 +291,11 @@ internal sealed class Recorder
                     Thread.Sleep(IsPaused ? 20 : 2);
                     continue;
                 }
+                if (slot - next > SleepPictures)
+                {
+                    end = End.Slept;
+                    break;
+                }
                 if (shown != screen.Pictures || picture == 0)
                 {
                     shown = screen.Pictures;
@@ -284,7 +304,6 @@ internal sealed class Recorder
                     screen.CopyTo(picture, width, height);
                 }
                 file.WritePicture(picture, slot);
-                wrote = true;
                 next = slot + 1;
                 WriteSound(file, length - SoundDelay);
                 Interlocked.Exchange(ref _lastWrite, SoundSource.Now.Ticks);
@@ -292,13 +311,19 @@ internal sealed class Recorder
 
                 if (slot < checkAt) continue;
                 checkAt = slot + VideoFormat.FramesPerSecond * 2;
-                CheckSpace();
+                if (!HasSpace())
+                {
+                    end = End.NoSpace;
+                    break;
+                }
                 Interlocked.Exchange(ref _bytes, _files.Concat([path]).Sum(SizeOf));
             }
+            if (!_stop && screen.HasEnded) end = End.ScreenChanged;
+            TimeSpan last = TimeSpan.FromSeconds((double)next / VideoFormat.FramesPerSecond);
             Thread.Sleep(SoundDelay); // for the last words
-            TimeSpan end;
-            lock (_gate) end = _time!.Length(SoundSource.Now);
-            WriteSound(file, end);
+            if (_stop) CloseSources();
+            WriteSound(file, last);
+            return end;
         }
         finally { Com.Release(ref picture); }
     }

@@ -100,6 +100,9 @@ public sealed class Settings
     public bool RecordSmall { get; set; }
     public string LessonFolder { get; set; } = "";
 
+    /// <summary>Where the last recording went. If tailspen stopped in the middle of it, the next start finishes it there.</summary>
+    public string? LastLessonFolder { get; set; }
+
     /// <summary>The top right corner of the recording card in physical pixels, or null for its usual place.</summary>
     public double? RecorderX { get; set; }
     public double? RecorderY { get; set; }

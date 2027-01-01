@@ -113,6 +113,10 @@ Everything comes with Windows 10 version 2004 and later. Nothing is shipped with
 - **Exact silence for 6 seconds gets a warning.** A working microphone always has a little noise. One that is switched off delivers zeros.
 - **A microphone is taken as one channel,** so a voice on one side of a stereo input is heard on both.
 - **Both recording keys work while the screenshot picker is open.** Nothing may keep a recording from stopping.
+- **Windows' yellow frame** around a recorded screen is not in the video, but it got into frozen screens, and through them into the video. tailspen asks Windows to leave it out (Windows 11, may be refused) and otherwise removes it from stills (`Screens.WithoutFrame`).
+- **Tooltips are windows of their own.** `Theme.Load` keeps them out of recordings too.
+- **A monitor is found by Windows' name for it,** because its place changes when another one is unplugged.
+- **A jump of over 30 seconds** between two pictures means the computer slept. The video then goes on in another file.
 - **`Com.Method`** calls Windows by place in its method table. The numbers follow the order in the Windows SDK headers. That avoids a library for a few dozen calls.
 
 ## Docking

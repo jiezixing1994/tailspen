@@ -19,12 +19,12 @@ public static class LessonFiles
 
     /// <summary>Makes it an ordinary video with an ordinary name.</summary>
     /// <param name="problem">Why it stayed a recording in pieces, or null. Most players open that too.</param>
-    /// <returns>The video, or null if there was nothing in it. Then the file is gone.</returns>
+    /// <returns>The video, or null if there was nothing in it. Then the file is gone. The same name as before if another program keeps it open.</returns>
     public static string? Finish(string path, out Mp4Finisher.Result? result, out string? problem)
     {
         result = null;
         problem = null;
-        try { result = Mp4Finisher.Finish(path); }
+        try { result = Patiently(() => Mp4Finisher.Finish(path)); }
         catch (InvalidDataException e)
         {
             // Less than the first second. Anything larger is kept for a person to look at.
@@ -36,11 +36,34 @@ public static class LessonFiles
             problem = e.Message;
         }
         catch (IOException e) when (File.Exists(path) && !IsInUse(e)) { problem = e.Message; } // such as a full disk
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problem = e.Message;
+            return path; // still in use. The next start finishes it.
+        }
 
         string plain = path[..^Unfinished.Length], name = plain + ".mp4";
         for (int i = 2; File.Exists(name); i++) name = $"{plain} ({i}).mp4";
-        File.Move(path, name);
-        return name;
+        try
+        {
+            Patiently(() => { File.Move(path, name); return 0; });
+            return name;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            problem = e.Message;
+            return path;
+        }
+    }
+
+    /// <summary>A virus scanner or a backup often opens a new file for a moment.</summary>
+    private static T Patiently<T>(Func<T> act)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try { return act(); }
+            catch (Exception e) when (attempt < 20 && (e is UnauthorizedAccessException || e is IOException io && IsInUse(io))) { Thread.Sleep(100); }
+        }
     }
 
     private static bool IsInUse(IOException e) => (e.HResult & 0xFFFF) is 32 or 33;
@@ -55,10 +78,10 @@ public static class LessonFiles
         {
             try
             {
-                if (Finish(path, out _, out string? problem) is { } video) saved.Add(video);
+                if (Finish(path, out _, out string? problem) is { } video && video != path) saved.Add(video);
                 if (problem is not null) log($"{path} could not be finished: {problem}");
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"{path} could not be finished: {e.Message}"); }
+            catch (Exception e) { log($"{path} could not be finished: {e.Message}"); } // one bad file must not keep tailspen from starting
         }
         return saved;
     }

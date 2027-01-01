@@ -30,6 +30,15 @@ public static class Mp4Finisher
     /// <exception cref="InvalidDataException">There is no video in it.</exception>
     public static Result? Finish(string path)
     {
+        try { return FinishFile(path); }
+        catch (Exception e) when (e is ArgumentException or IndexOutOfRangeException or OverflowException or EndOfStreamException)
+        {
+            throw new InvalidDataException("The video file is damaged.", e); // numbers in it that cannot be
+        }
+    }
+
+    private static Result? FinishFile(string path)
+    {
         using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 1 << 16);
         byte[]? index = null, head = null;
         List<Track> tracks = [];
@@ -145,7 +154,9 @@ public static class Mp4Finisher
             byte[] box = index[at..(at + size)];
             int id = (int)U32(box, Find(box, 0, size, "tkhd").At + (box[Find(box, 0, size, "tkhd").At + 8] == 0 ? 20 : 28));
             int clock = Find(box, 0, size, "mdia", "mdhd").At;
-            tracks.Add(new Track { Box = box, Id = id, Scale = (int)U32(box, clock + (box[clock + 8] == 0 ? 20 : 28)) });
+            int scale = (int)U32(box, clock + (box[clock + 8] == 0 ? 20 : 28));
+            if (scale <= 0) throw new InvalidDataException("The video file is damaged.");
+            tracks.Add(new Track { Box = box, Id = id, Scale = scale });
         }
         (int more, int moreSize) = Find(index, 0, index.Length, "mvex");
         foreach ((string name, int at, _) in Inside(index, more, moreSize))
@@ -182,6 +193,7 @@ public static class Mp4Finisher
                     int count = (int)U32(b, r + 12), j = r + 16;
                     long place = data;
                     if ((each & 1) != 0) { place = data + (int)U32(b, j); j += 4; }
+                    if (count is < 0 or > 100_000) return false;
                     uint? first = null;
                     if ((each & 4) != 0) { first = U32(b, j); j += 4; }
                     var samples = new (uint Length, uint Size, int Shift, bool IsKey)[count];
@@ -264,7 +276,12 @@ public static class Mp4Finisher
     {
         byte[] b = t.Box;
         // Pictures are stored in the order they are decoded, which shifts all of them. Players then start at the first one shown.
-        int early = t.Samples.Min(s => s.Shift);
+        long early = long.MaxValue, decoded = 0;
+        foreach (var s in t.Samples)
+        {
+            early = Math.Min(early, decoded + s.Shift);
+            decoded += s.Length;
+        }
         w.Box("trak", () =>
         {
             foreach ((string name, int at, int size) in Inside(b, 0, b.Length))

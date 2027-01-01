@@ -163,6 +163,32 @@ public sealed class Mp4FinisherTests : IDisposable
     }
 
     [Fact]
+    public void The_picture_starts_with_the_sound()
+    {
+        // Windows stores the first picture one picture late, because of the order they are decoded in.
+        string path = Save(Recorded);
+        Mp4Finisher.Finish(path);
+        byte[] b = File.ReadAllBytes(path);
+        int list = b.AsSpan().IndexOf("elst"u8);
+        Assert.Equal(1000, System.Buffers.Binary.BinaryPrimitives.ReadInt64BigEndian(b.AsSpan(list + 20))); // of 30000
+        Assert.Equal(-1, b.AsSpan(list + 4).IndexOf("elst"u8)); // the sound needs none
+    }
+
+    [Fact]
+    public void A_file_in_use_is_kept_for_the_next_start()
+    {
+        if (!OperatingSystem.IsWindows()) return; // only Windows keeps a file that is open from being renamed
+        string path = Save(Recorded);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            string? kept = LessonFiles.Finish(path, out _, out string? problem);
+            Assert.Equal(path, kept);
+            Assert.NotNull(problem);
+        }
+        Assert.Single(LessonFiles.Rescue(_folder, _ => { }));
+    }
+
+    [Fact]
     public void A_finished_video_is_left_alone()
     {
         string path = Save(Recorded);
@@ -213,7 +239,7 @@ public sealed class Mp4FinisherTests : IDisposable
     public void Random_damage_never_does_more_than_fail()
     {
         var random = new Random(4);
-        for (int i = 0; i < 400; i++)
+        for (int i = 0; i < 3000; i++)
         {
             byte[] broken = [.. Recorded];
             for (int k = 0; k < 20; k++) broken[random.Next(k < 15 ? 1300 : broken.Length)] = (byte)random.Next(256);

@@ -132,6 +132,18 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
 
+    /// <summary>The same with the monitor's name, such as "\\.\DISPLAY1".</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct MONITORINFOEX
+    {
+        public MONITORINFO Info;
+        public fixed char Device[32];
+    }
+
+    [LibraryImport("user32", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetMonitorInfo(nint monitor, ref MONITORINFOEX info);
+
     [LibraryImport("user32", EntryPoint = "GetWindowTextW")]
     public static unsafe partial int GetWindowText(nint hwnd, char* text, int size);
 

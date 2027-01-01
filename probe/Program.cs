@@ -5,7 +5,7 @@ using Tailspen.App.Recording;
 using WF = System.Windows.Forms;
 static class P {
   static WF.Form form = null!;
-  static void Alt0() { foreach (var (scan, up) in new (ushort,bool)[] { (0x38,false),(0x0B,false),(0x0B,true),(0x38,true) }) { var i = new Native.INPUT { Type = 1 }; i.Data.Key = new Native.KEYBDINPUT { Scan = scan, Flags = 8u | (up ? 2u : 0) }; Native.SendInput(1, i, System.Runtime.InteropServices.Marshal.SizeOf<Native.INPUT>()); Thread.Sleep(50); } }
+  static string Mon = Screens.NameAt(50,50)!; static void Alt0() { foreach (var (scan, up) in new (ushort,bool)[] { (0x38,false),(0x0B,false),(0x0B,true),(0x38,true) }) { var i = new Native.INPUT { Type = 1 }; i.Data.Key = new Native.KEYBDINPUT { Scan = scan, Flags = 8u | (up ? 2u : 0) }; Native.SendInput(1, i, System.Runtime.InteropServices.Marshal.SizeOf<Native.INPUT>()); Thread.Sleep(50); } }
   static void Pwsh(string c) => Process.Start(new ProcessStartInfo("pwsh", ["-NoProfile", "-Command", c]))!.WaitForExit();
   static void Crash(string exe) {
     string folder = Path.GetFullPath("crash"); Directory.CreateDirectory(Log.Folder);
@@ -20,7 +20,7 @@ static class P {
     using (var raw = new SoundSource(mic, (s, at) => { float m = 0; foreach (var v in s) m = Math.Max(m, Math.Abs(v)); if (m > 0.1f) { loud++; parts.Add($"{at.TotalSeconds % 100:F3}"); } })) {
       raw.Opened.Wait(4000); var pl = new System.Media.SoundPlayer(new MemoryStream(Beep())); pl.Load(); for (int i = 0; i < 4; i++) { Thread.Sleep(1000); pl.Play(); } Thread.Sleep(1000); }
     Console.WriteLine($"raw loud packets {loud}: {string.Join(" ", parts)}");
-    var r = new Recorder(new(new Native.POINT{X=50,Y=50}, mic, false, true, Path.GetFullPath("out4"))); r.Started.Wait(8000); Thread.Sleep(1000);
+    var r = new Recorder(new(Mon, mic, false, true, Path.GetFullPath("out4"))); r.Started.Wait(8000); Thread.Sleep(1000);
     Console.WriteLine($"works {r.VoiceSource?.Works}"); Pwsh("Stop-Service audiosrv -Force"); Thread.Sleep(1500);
     Console.WriteLine($"unplugged: works {r.VoiceSource?.Works} stuck {r.IsStuck}"); Pwsh("Start-Service audiosrv"); Thread.Sleep(4000);
     Console.WriteLine($"plugged in: works {r.VoiceSource?.Works} length {r.Length}"); r.Stop(); Console.WriteLine($"{r.Finished.Result.Files.Count} files, {r.Finished.Result.Problem}");
@@ -32,9 +32,9 @@ static class P {
     foreach (var m in mics) Console.WriteLine($"mic {m.Name} {m.Id}");
     var ui = new Thread(() => { form = new WF.Form { Text = "flash", BackColor = System.Drawing.Color.Black, TopMost = true, FormBorderStyle = WF.FormBorderStyle.None, Bounds = new(0,0,1024,768) }; form.Show(); WF.Application.Run(form); });
     ui.SetApartmentState(ApartmentState.STA); ui.Start(); Thread.Sleep(1000);
-    Test("voice", new(new Native.POINT{X=50,Y=50}, mics.FirstOrDefault()?.Id, false, true, Path.GetFullPath("out1")), true);
-    Test("computer", new(new Native.POINT{X=50,Y=50}, null, true, true, Path.GetFullPath("out2")), false);
-    var bad = new Recorder(new(new Native.POINT{X=50,Y=50}, "{0.0.1.00000000}.{nothing}", false, true, Path.GetFullPath("out3")));
+    Test("voice", new(Mon, mics.FirstOrDefault()?.Id, false, true, Path.GetFullPath("out1")), true);
+    Test("computer", new(Mon, null, true, true, Path.GetFullPath("out2")), false);
+    var bad = new Recorder(new(Mon, "{0.0.1.00000000}.{nothing}", false, true, Path.GetFullPath("out3")));
     try { bad.Started.Wait(8000); Console.WriteLine("BAD MIC STARTED"); } catch (Exception e) { Console.WriteLine("bad mic: " + e.InnerException?.Message); }
     form.Invoke(form.Close);
     if (mics.Count > 0) Lost(mics[0].Id);

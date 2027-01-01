@@ -472,7 +472,7 @@ internal sealed class Controller : IDisposable
             // Windows has to compose a frame without them. The first flush may end a frame already begun.
             Native.DwmFlush();
             Native.DwmFlush();
-            return [.. Screens.All().Select(m => (m, Screens.Capture(m)))];
+            return [.. Screens.All().Select(m => (m, Lessons.IsRecording ? Screens.WithoutFrame(Screens.Capture(m)) : Screens.Capture(m)))];
         }
         finally
         {
@@ -792,6 +792,7 @@ internal sealed class Controller : IDisposable
         if (_save.IsEnabled) SaveNow();
         _fade.Stop();
         _replayTick.Stop();
+        Lessons.Close(TimeSpan.FromSeconds(1)); // also after an error, or the microphone would stay open behind the message
         Replay.Dispose();
         _boardWatch.Stop();
         _hotkeys.Dispose();

@@ -93,8 +93,8 @@ internal sealed unsafe partial class ScreenSource : IDisposable
     }
 
     /// <summary>
-    /// Windows 11 can leave out the yellow frame it draws around a recorded monitor. Older versions always draw it. It is
-    /// not in the video, but a screen that is frozen while recording would keep it.
+    /// Windows 11 can leave out the yellow frame it draws around a recorded monitor. Older versions always draw it. A
+    /// screen that is frozen meanwhile would keep it, see <see cref="Screens.WithoutFrame"/>.
     /// </summary>
     private static void HideBorder(GraphicsCaptureSession session)
     {

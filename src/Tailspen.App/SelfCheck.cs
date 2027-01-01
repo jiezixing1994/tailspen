@@ -259,7 +259,7 @@ internal sealed class SelfCheck
         Check("the video shows marks on a frozen screen", frozen);
         Check("nothing from the pause is in the video", !blue);
         Check("the recording card is not in the video", !cardSeen);
-        if (frame) Note("  Windows draws a yellow frame around a recorded screen here, and a frozen screen keeps it."); // always so on Windows 10
+        Check("Windows' yellow frame is not in the video", !frame);
 
         static bool Red(uint c) => c >> 16 > 170 && (c >> 8 & 0xFF) < 120 && (c & 0xFF) < 120;
     }

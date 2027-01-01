@@ -78,7 +78,7 @@ internal static class Program
                 Tell("Another app already uses: " + string.Join(", ", controller.ConflictingKeys.Select(c => settings.Keys[c].Name())) + ". You can change keys in Settings.");
             else Tell($"Hold {draw} to draw. Press {freeze} to freeze the screen.");
             if (checking) return;
-            IReadOnlyList<string> rescued = await Task.Run(() => LessonFiles.Rescue(settings.LessonFolder, Log.Write));
+            List<string> rescued = await Task.Run(() => new[] { settings.LessonFolder, settings.LastLessonFolder }.OfType<string>().Distinct().SelectMany(f => LessonFiles.Rescue(f, Log.Write)).ToList());
             if (rescued.Count > 0) Tell($"A recorded lesson that was cut off has been saved: {Path.GetFileName(rescued[0])}{(rescued.Count > 1 ? $" and {rescued.Count - 1} more" : "")}");
         };
 
@@ -122,6 +122,7 @@ internal static class Program
         }
         if (MessageBox.Show("The self-check moves your mouse for about a minute. Please don't touch the mouse or keyboard until the report opens. It also replaces what you last copied.\n\nStart now?",
                 "tailspen", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        controller.Lessons.CloseChoices();
         (_, string report) = await SelfCheck.RunAsync(controller, toolbar, null);
         Directory.CreateDirectory(Log.Folder);
         string path = Path.Combine(Log.Folder, "self-check.txt");
