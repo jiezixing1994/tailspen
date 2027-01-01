@@ -29,5 +29,9 @@ jobs:
           $store.Open("ReadWrite"); $store.Add($c); $store.Close()
           Start-Process cable/VBCABLE_Setup_x64.exe -ArgumentList "-i","-h" -Wait
           Start-Sleep 5
+          foreach ($k in 'HKLM:','HKCU:') { foreach ($n in '','\NonPackaged') {
+            $p = "$k\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$n"
+            New-Item $p -Force | Out-Null; Set-ItemProperty $p Value Allow } }
+          Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           Get-CimInstance Win32_SoundDevice | Select-Object Name, Status
       - run: probe/out/probe.exe
