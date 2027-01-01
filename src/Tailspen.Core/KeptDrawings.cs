@@ -41,8 +41,8 @@ public sealed class KeptDrawings : IDisposable
     private readonly object _lock = new();
     private readonly Dictionary<string, Job> _waiting = [];
     private readonly HashSet<string> _unread = []; // there, but could not be read
+    private readonly Dictionary<string, int> _failures = []; // in a row
     private bool _working, _hurry, _closed;
-    private int _failures;
 
     /// <param name="log">Called on any thread.</param>
     public KeptDrawings(string folder, Action<string> log)
@@ -79,17 +79,17 @@ public sealed class KeptDrawings : IDisposable
         try
         {
             if (!File.Exists(path)) return null;
-            string ending = ".broken";
+            string place = "broken";
             string text = ReadPatiently(path);
             try
             {
                 // The number first: the rest of a newer file may not fit, and that does not make it damaged.
-                if (JsonSerializer.Deserialize<Header>(text, SavedMark.Options)?.Format > Format) ending = ".newer";
+                if (JsonSerializer.Deserialize<Header>(text, SavedMark.Options)?.Format > Format) place = "newer";
                 else if (JsonSerializer.Deserialize<Content>(text, SavedMark.Options) is { Marks: { } marks } content && marks.All(SavedMark.IsGood) &&
                     (content.Screens ?? []).All(s => s is { Monitor: { Width: > 0, Height: > 0 }, File: { } file } && file == Path.GetFileName(file))) return content;
             }
             catch (Exception e) when (e is JsonException or NotSupportedException) { }
-            SetAside(path, ending);
+            SetAside(name, place);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -109,12 +109,21 @@ public sealed class KeptDrawings : IDisposable
         }
     }
 
-    /// <summary>Nothing is thrown away because this version cannot use it.</summary>
-    private void SetAside(string path, string ending)
+    /// <summary>Nothing is thrown away because this version cannot use it: it moves to a folder of its own, with its pictures.</summary>
+    private void SetAside(string name, string place)
     {
-        _log($"A kept drawing was set aside: {Path.GetFileName(path)}{ending}");
-        File.Move(path, path + ending, overwrite: true);
+        string folder = Path.Combine(_folder, place);
+        _log($"A kept drawing was set aside ({name}): {folder}");
+        Directory.CreateDirectory(folder);
+        if (name == Frozen)
+        {
+            foreach (string old in PicturesIn(folder)) File.Delete(old);
+            foreach (string picture in PicturesIn(_folder)) File.Move(picture, Path.Combine(folder, Path.GetFileName(picture)));
+        }
+        File.Move(PathOf(name), Path.Combine(folder, name + ".json"), overwrite: true); // last, so that a second try finds it
     }
+
+    private static string[] PicturesIn(string folder) => Directory.GetFiles(folder, Frozen + "-*.png");
 
     // --- Saving
 
@@ -175,8 +184,10 @@ public sealed class KeptDrawings : IDisposable
             lock (_lock)
             {
                 while (_waiting.Count == 0 && !_closed) Monitor.Wait(_lock);
+                // One that cannot be saved must not hold up the others, so it comes last.
+                if (!_closed && _waiting.Keys.All(n => _failures.GetValueOrDefault(n) > 0)) Monitor.Wait(_lock, _hurry ? TimeSpan.FromMilliseconds(100) : RetryAfter);
                 if (_closed) return;
-                (name, job) = _waiting.First();
+                (name, job) = _waiting.MinBy(w => _failures.GetValueOrDefault(w.Key));
                 _waiting.Remove(name);
                 _working = true;
             }
@@ -185,14 +196,13 @@ public sealed class KeptDrawings : IDisposable
             lock (_lock)
             {
                 _working = false;
-                if (saved) _failures = 0;
+                if (saved) _failures.Remove(name);
                 else
                 {
                     _waiting.TryAdd(name, job); // unless a newer one came meanwhile
-                    tell = ++_failures == 5;
+                    tell = (_failures[name] = _failures.GetValueOrDefault(name) + 1) == 5;
                 }
                 Monitor.PulseAll(_lock);
-                if (!saved && !_closed) Monitor.Wait(_lock, _hurry ? TimeSpan.FromMilliseconds(100) : RetryAfter);
             }
             if (tell) Trouble?.Invoke();
         }
@@ -205,7 +215,7 @@ public sealed class KeptDrawings : IDisposable
             string path = PathOf(name);
             if (_unread.Contains(name))
             {
-                if (File.Exists(path)) SetAside(path, ".unread");
+                if (File.Exists(path)) SetAside(name, "unread");
                 _unread.Remove(name);
             }
             if (job.Strokes.Count > 0) Save(path, job);
@@ -215,7 +225,7 @@ public sealed class KeptDrawings : IDisposable
         }
         catch (Exception e) // every kind: a full disk reaches us from the PNG encoder as a COMException
         {
-            if (_failures == 0) _log($"A drawing could not be kept yet ({name}): {e}");
+            if (!_failures.ContainsKey(name)) _log($"A drawing could not be kept yet ({name}): {e}");
             return false;
         }
     }
@@ -229,9 +239,15 @@ public sealed class KeptDrawings : IDisposable
         Directory.CreateDirectory(_folder);
         foreach (KeptScreen screen in job.Screens)
         {
-            if (screen.File is not null) continue;
+            if (screen.File is { } there && File.Exists(Path.Combine(_folder, there))) continue;
             string file = $"{Frozen}-{Guid.NewGuid():N}.png";
-            Write(Path.Combine(_folder, file), screen.Write);
+            string picture = Path.Combine(_folder, file);
+            try { Write(picture, screen.Write); }
+            catch
+            {
+                File.Delete(picture); // a part of a picture must not fill the disk
+                throw;
+            }
             screen.File = file;
         }
         var content = new Content(Format, job.Screens.Count == 0 ? null : [.. job.Screens.Select(s => new Screen(s.Monitor, s.File!))], [.. job.Strokes.Select(SavedMark.Write)]);
@@ -251,7 +267,7 @@ public sealed class KeptDrawings : IDisposable
     {
         if (!Directory.Exists(_folder)) return;
         HashSet<string?> keep = [.. except.Select(s => s.File)];
-        foreach (string path in Directory.GetFiles(_folder, Frozen + "-*.png").Where(p => !keep.Contains(Path.GetFileName(p))))
+        foreach (string path in PicturesIn(_folder).Where(p => !keep.Contains(Path.GetFileName(p))))
         {
             try { File.Delete(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

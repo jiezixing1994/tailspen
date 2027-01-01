@@ -124,21 +124,51 @@ public sealed class KeptDrawingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{ not a file", ".broken")]
-    [InlineData("{\"Format\":1,\"Marks\":[{\"Tool\":\"Pen\"}]}", ".broken")]
-    [InlineData("{\"Format\":1,\"Screens\":[{\"Monitor\":{\"Width\":5,\"Height\":5},\"File\":\"../x.png\"}],\"Marks\":[]}", ".broken")]
-    [InlineData("{\"Format\":9,\"Marks\":\"new\"}", ".newer")]
-    public void A_file_that_cannot_be_used_is_set_aside(string text, string ending)
+    [InlineData("{ not a file", "broken")]
+    [InlineData("{\"Format\":1,\"Marks\":[{\"Tool\":\"Pen\"}]}", "broken")]
+    [InlineData("{\"Format\":1,\"Screens\":[{\"Monitor\":{\"Width\":5,\"Height\":5},\"File\":\"../x.png\"}],\"Marks\":[]}", "broken")]
+    [InlineData("{\"Format\":9,\"Marks\":\"new\"}", "newer")]
+    public void A_file_that_cannot_be_used_is_set_aside(string text, string place)
     {
         Directory.CreateDirectory(_folder);
         string path = Path.Combine(_folder, "frozen.json");
         File.WriteAllText(path, text);
+        File.WriteAllText(Path.Combine(_folder, "frozen-1.png"), "old");
         KeptDrawings kept = Open();
         Assert.Null(kept.LoadFrozen());
-        Assert.Equal(text, File.ReadAllText(path + ending));
+        Assert.Equal(text, File.ReadAllText(Path.Combine(_folder, place, "frozen.json")));
         kept.KeepFrozen(Marks(1), [Screen("A")], []);
         Assert.True(kept.Flush(Long));
         Assert.NotNull(Open().LoadFrozen());
+        Assert.Equal("old", File.ReadAllText(Path.Combine(_folder, place, "frozen-1.png")));
+    }
+
+    [Fact]
+    public void Switched_off_and_on_again_it_is_kept_again()
+    {
+        KeptDrawings kept = Open();
+        KeptScreen a = Screen("A");
+        kept.KeepFrozen(Marks(1), [a], []);
+        kept.Flush(Long);
+        kept.KeepFrozen([], [], []);
+        kept.Flush(Long);
+        kept.KeepFrozen(Marks(1), [a], []);
+        kept.Flush(Long);
+        Assert.Equal("A", PictureOf(Open().LoadFrozen()!));
+    }
+
+    [Fact]
+    public void One_that_cannot_be_saved_holds_up_nothing_and_leaves_nothing_behind()
+    {
+        KeptDrawings kept = Open();
+        kept.KeepFrozen(Marks(1), [new KeptScreen(new(0, 0, 10, 10), to => { to.WriteByte(1); throw new IOException("disk full"); })], []);
+        kept.Flush(TimeSpan.FromMilliseconds(300));
+        kept.KeepBoard(BoardColor.White, Marks(2));
+        Assert.False(kept.Flush(TimeSpan.FromMilliseconds(600)));
+        Assert.Equal(2, Open().LoadBoard(BoardColor.White).Count);
+        kept.KeepFrozen([], [], []);
+        Assert.True(kept.Flush(Long));
+        Assert.Empty(PicturesOnDisk);
     }
 
     [Fact]

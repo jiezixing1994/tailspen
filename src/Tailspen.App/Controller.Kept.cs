@@ -23,7 +23,11 @@ internal sealed partial class Controller
     {
         _kept = new KeptDrawings(Path.Combine(Log.Folder, "kept"), Log.Write);
         _kept.Trouble += () => _dispatcher.BeginInvoke(() => Problem?.Invoke("Your last drawing cannot be saved right now, so it would be lost if tailspen closes. Is the disk full?"));
-        if (!settings.KeepDrawings) return;
+        if (!settings.KeepDrawings)
+        {
+            _kept.KeepFrozen([], [], []); // it may have been impossible to delete when this was switched off
+            return;
+        }
         KeptFrozen? frozen = _kept.LoadFrozen();
         Session.Restore(frozen?.Strokes ?? [], _kept.LoadBoard(BoardColor.White), _kept.LoadBoard(BoardColor.Black));
         if (frozen is null || Session.LastFrozen is not { } ink) return;
@@ -59,12 +63,25 @@ internal sealed partial class Controller
     private Task<List<(Int32Rect Monitor, BitmapSource Picture)>> ReadPicturesAsync(IReadOnlyList<KeptScreen> screens)
     {
         string folder = _kept!.Folder;
-        return Task.Run(() => screens.Select(s =>
+        return Task.Run(() => ReadPictures(folder, screens));
+    }
+
+    private static List<(Int32Rect Monitor, BitmapSource Picture)> ReadPictures(string folder, IReadOnlyList<KeptScreen> screens) => [.. screens.Select(s =>
+    {
+        (Int32Rect monitor, BitmapSource picture) = (ToRect(s.Monitor), Pictures.Read(Path.Combine(folder, s.File!)));
+        if (picture.PixelWidth != monitor.Width || picture.PixelHeight != monitor.Height) throw new InvalidDataException("A kept picture has the wrong size.");
+        return (monitor, picture);
+    })];
+
+    /// <summary>The files are about to be deleted, but the drawing should still come back until tailspen closes.</summary>
+    private void TakePictures()
+    {
+        try
         {
-            (Int32Rect monitor, BitmapSource picture) = (ToRect(s.Monitor), Pictures.Read(Path.Combine(folder, s.File!)));
-            if (picture.PixelWidth != monitor.Width || picture.PixelHeight != monitor.Height) throw new InvalidDataException("A kept picture has the wrong size.");
-            return (monitor, picture);
-        }).ToList());
+            List<(Int32Rect Monitor, BitmapSource Picture)> screens = ReadPictures(_kept!.Folder, _still!.Kept);
+            _still = _still with { Kept = ToKeep(screens), Screens = screens };
+        }
+        catch (Exception e) { Log.Write("A kept picture could not be read: " + e); }
     }
 
     /// <summary>The frozen drawing to keep: the one on screen once it has marks, otherwise the last one that was left.</summary>
@@ -98,6 +115,7 @@ internal sealed partial class Controller
     {
         _keep.Stop();
         if (_kept is null) return;
+        if (!Settings.KeepDrawings && _still is { Screens: null }) TakePictures();
         KeptState before = _keptState;
         _keptState = WantedState();
         if (_keptState.Frozen != before.Frozen || _keptState.FrozenVersion != before.FrozenVersion)

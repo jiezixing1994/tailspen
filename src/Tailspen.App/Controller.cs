@@ -623,9 +623,9 @@ internal sealed partial class Controller : IDisposable
         var waited = Stopwatch.StartNew();
         if (!Lessons.Close(TimeSpan.FromSeconds(3))) lost.Add("The recorded lesson is not finished yet. That happens the next time tailspen starts. Nothing is lost.");
         if (!Replay.Close(Now)) lost.Add("The last drawings of the replay could not be saved.");
-        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(Math.Max(0.5, 4 - waited.Elapsed.TotalSeconds))); // the watchdog ends a longer wait
+        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(Math.Max(0.2, 4 - waited.Elapsed.TotalSeconds))); // the watchdog ends a longer wait
         if (!finished || !_recaps.All(r => r.Result)) lost.Add($"The last lesson picture could not be saved in {Settings.RecapFolder}.");
-        if (_kept?.Flush(TimeSpan.FromSeconds(Math.Max(0.3, 4 - waited.Elapsed.TotalSeconds))) == false) lost.Add("The last frozen drawing or a board could not be saved.");
+        if (_kept?.Flush(TimeSpan.FromSeconds(Math.Max(0.2, 4 - waited.Elapsed.TotalSeconds))) == false) lost.Add("The last frozen drawing or a board could not be saved.");
         return lost;
     }
 
@@ -693,6 +693,7 @@ internal sealed partial class Controller : IDisposable
             _frozenInk = null;
             foreach (ScreenWindow w in _frozen) w.Close();
             _frozen = [];
+            _frozenKept = [];
             FrozenVisible = false;
             _media.Resume();
             Replay.ResumeAfterFreeze();
@@ -966,7 +967,9 @@ internal sealed partial class Controller : IDisposable
         Lessons.Close(TimeSpan.FromSeconds(1)); // also after an error, or the microphone would stay open behind the message
         Replay.Dispose();
         _boardWatch.Stop();
-        _keep.Stop();
+        try { KeepNow(); } // after an error too, when nobody prepared to quit
+        catch (Exception e) { Log.Write("The last drawing could not be kept: " + e); }
+        _kept?.Flush(TimeSpan.FromSeconds(1));
         _kept?.Dispose();
         _hotkeys.Dispose();
     }

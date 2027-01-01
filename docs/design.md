@@ -56,7 +56,20 @@ Leaving a frozen screen with marks, by Esc or because the computer is locked, ke
 - **A frozen replay does not become the last drawing.** Its marks are saved with their moment already.
 - **An empty frozen screen does not replace it.** One that came back and was cleared is forgotten.
 - **It needs the same monitors.** Otherwise it is kept, and a note says why.
-- **It is only in memory,** about 8 MB for each full HD monitor. Lesson recap is the way to keep pictures on disk. It does not save a drawing twice if nothing changed.
+- **Lesson recap does not save a drawing twice** if nothing changed.
+
+### Kept for the next start
+
+The last frozen drawing and the marks on both boards survive a crash, a restart and an update. `KeptDrawings.cs` writes the files and `Controller.Kept.cs` decides what to write. They are in `%LOCALAPPDATA%\tailspen\kept`: `frozen.json` with a `frozen-….png` for each monitor, `whiteboard.json` and `blackboard.json`.
+
+- **A frozen screen is saved while it is drawn on,** half a second after a change, because a crash in the middle hurts most. The first save also writes the pictures, which takes longer. A mark still being drawn is not in it.
+- **The one on screen counts once it has marks, otherwise the last one left.** So undoing everything on a new frozen screen brings the earlier drawing back on disk too, as in memory. Pictures that undo may still need stay until the screen is left.
+- **Pictures first, then the file that names them, swapped in.** Each is flushed to the disk. Whatever moment tailspen ends at, the drawing before or the new one is there, never a part.
+- **One thread below normal priority does the saving.** Only the newest state of each drawing waits. A failed save is tried again until it works, after the others. After five failures in a row the user is told.
+- **The marks are read before the windows open,** so a board can never open without them. The pictures are read when Alt + ` is pressed.
+- **Damaged files, and those of a newer tailspen, are moved** with their pictures to a folder `broken` or `newer` inside `kept`, never written over.
+- **Not kept:** undo steps from before the restart, and ink on the live screen, which means nothing over another picture. Marks on replays and videos have their own files.
+- **It can be switched off** in Settings, Freeze and screenshots. That deletes the files, except those set aside as above. The drawing still comes back until tailspen closes. Clearing a drawing that was brought back deletes it too. The files never leave the computer.
 
 ## Ground zones
 
