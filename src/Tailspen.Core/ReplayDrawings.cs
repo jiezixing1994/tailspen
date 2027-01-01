@@ -12,6 +12,8 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
     private static readonly TimeSpan SaveAfter = TimeSpan.FromSeconds(1), TryAgainAfter = TimeSpan.FromSeconds(1), GiveUpAfter = TimeSpan.FromSeconds(5);
 
     private string? _file; // null until the replay is recognized and its file is loaded
+    private bool _byLengthAlone; // League has not said who played, so this may not be the replay's own file
+    private string? _replaced;   // the file used until League did
     private int _savedVersion;
     private TimeSpan? _saveAt;
     private TimeSpan _loadAt;
@@ -31,7 +33,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
     /// <summary>The file is from a newer tailspen, so it is left alone and nothing is saved.</summary>
     public bool CannotBeSaved { get; private set; }
 
-    public bool HasUnsaved => Ink.Version != _savedVersion;
+    public bool HasUnsaved => Ink.Version != _savedVersion || _replaced is not null;
 
     /// <summary>What went wrong last, for the log. Empty once things work.</summary>
     public string Trouble { get; private set; } = "";
@@ -45,6 +47,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
             bool recognized = fingerprint is not null || now - opened >= WaitForPlayers;
             return recognized && now >= _loadAt && Load(fingerprint, now);
         }
+        if (_byLengthAlone && fingerprint is not null && now >= _loadAt) MoveToOwnFile(fingerprint, now);
         if (HasUnsaved) _saveAt ??= now + SaveAfter;
         if (now >= _saveAt) Save(now);
         return false;
@@ -65,10 +68,11 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         try
         {
             string file = files.PathFor(fingerprint, Length);
-            SavedReplay saved = ReplayFiles.Load(file);
+            SavedReplay saved = ReplayFiles.Load(file, Ink.All.Select(s => s.Id).Append(0).Min());
             Ink.Load(saved.Strokes);
             SavedWindow = saved.Window;
             _file = file;
+            _byLengthAlone = fingerprint is null;
             Trouble = "";
             return true;
         }
@@ -82,11 +86,25 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         }
     }
 
+    /// <summary>League said who played after all. If the replay has a file of its own, its drawings join these there.</summary>
+    private void MoveToOwnFile(string fingerprint, TimeSpan now)
+    {
+        string before = _file!;
+        if (files.PathFor(fingerprint, Length) != before)
+        {
+            if (!Load(fingerprint, now)) return;
+            _replaced = before;
+        }
+        _byLengthAlone = false;
+    }
+
     private void Save(TimeSpan now)
     {
         try
         {
             ReplayFiles.Save(_file!, Ink.All, Length, Window ?? SavedWindow);
+            if (_replaced is not null) ReplayFiles.DeleteUnknown(_replaced);
+            _replaced = null;
             _savedVersion = Ink.Version;
             _saveAt = null;
             Trouble = "";

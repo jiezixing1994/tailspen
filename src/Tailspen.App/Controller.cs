@@ -410,6 +410,7 @@ internal sealed class Controller : IDisposable
         try
         {
             // Take our ink off the live screen and let that reach the monitor, or it would end up inside the picture.
+            Replay.LookAgain(Now);
             bool hadInk = Session.LiveInk.Strokes.Count > 0 || Session.ActiveStroke is not null;
             Sync();
             if (hadInk)
@@ -487,15 +488,17 @@ internal sealed class Controller : IDisposable
         }
     }
 
-    /// <summary>Call before the windows close: keeps the lesson picture of a screen that is still frozen, and the settings.</summary>
-    /// <returns>False if a picture could not be saved.</returns>
-    public bool PrepareToQuit()
+    /// <summary>Call before the windows close: keeps the lesson picture of a screen that is still frozen, the settings and the drawings of a replay.</summary>
+    /// <returns>What could not be saved, to tell the user.</returns>
+    public IReadOnlyList<string> PrepareToQuit()
     {
         BackToLive();
         if (_save.IsEnabled) SaveNow();
-        Replay.Close(Now);
+        var lost = new List<string>();
+        if (!Replay.Close(Now)) lost.Add("The last drawings of the replay could not be saved.");
         bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(3)); // the watchdog ends a longer wait
-        return finished && _recaps.All(r => r.Result);
+        if (!finished || !_recaps.All(r => r.Result)) lost.Add($"The last lesson picture could not be saved in {Settings.RecapFolder}.");
+        return lost;
     }
 
     // --- Screenshots
@@ -656,6 +659,8 @@ internal sealed class Controller : IDisposable
                 return;
             }
             Tools.EndFadeTime();
+            // The user may have switched programs a moment ago, and the mark has to go to the right one.
+            Replay.LookAgain(Now);
             Session.PointerDown(p, Now);
         };
         w.Moved += p =>

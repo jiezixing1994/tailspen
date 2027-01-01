@@ -92,6 +92,23 @@ public class ReplayInkTests
         Assert.Empty(_ink.All);
     }
 
+    [Fact]
+    public void Undo_brings_back_a_mark_erased_twice_in_one_sweep()
+    {
+        Go(300);
+        Draw(tool: Tool.Step, fade: null);
+        Go(1200);
+        _s.SetDrawing(true, _now);
+        _s.Style = _s.Style with { Tool = Tool.Eraser };
+        _s.PointerDown(new(0, 0), _now);
+        Go(900); // the replay went back during the sweep
+        _s.PointerMove(new(1, 0), _now);
+        _s.PointerUp(_now);
+        Assert.Equal(Sec(900), _ink.All[0].Until);
+        Assert.True(_s.Undo(_now));
+        Assert.Null(_ink.All[0].Until);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

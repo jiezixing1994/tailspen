@@ -73,6 +73,39 @@ public sealed class ReplayDrawingsTests : IDisposable
     }
 
     [Fact]
+    public void Drawings_join_the_replays_own_file_when_League_says_late_who_played()
+    {
+        ReplayDrawings d = Open();
+        Draw(d, 10);
+        Assert.True(d.Finish("abc", Sec(1)));
+        d = Open(1801); // near enough with the players, too far without
+        Assert.True(d.Update(null, ReplayDrawings.WaitForPlayers));
+        Draw(d, 20);
+        d.Update(null, Sec(11));
+        d.Update(null, Sec(12));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+
+        d.Update("abc", Sec(13));
+        d.Update("abc", Sec(14));
+        Assert.False(d.HasUnsaved);
+        Assert.Single(Directory.GetFiles(_folder));
+        Assert.Equal([10, 20], Saved().Order());
+        Assert.Equal(2, d.Ink.All.Select(s => s.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void A_file_found_by_length_alone_is_kept_when_League_says_late_who_played()
+    {
+        ReplayDrawings d = Open();
+        Assert.True(d.Update(null, ReplayDrawings.WaitForPlayers));
+        Draw(d, 20);
+        d.Update("abc", Sec(11));
+        Assert.True(d.Finish("abc", Sec(12)));
+        Assert.Single(Directory.GetFiles(_folder));
+        Assert.Equal([20], Saved());
+    }
+
+    [Fact]
     public void A_busy_file_is_tried_again()
     {
         ReplayDrawings d = Open();

@@ -15,6 +15,7 @@ public sealed class NewerFileException() : IOException("These drawings were save
 public sealed class ReplayFiles(string folder)
 {
     private const int CurrentFormat = 1;
+    private const string Unknown = "unknown"; // in place of who played
 
     /// <summary>Two lengths this close are the same replay.</summary>
     public static readonly TimeSpan LengthSlack = TimeSpan.FromSeconds(2);
@@ -38,20 +39,20 @@ public sealed class ReplayFiles(string folder)
     /// <param name="fingerprint">From <see cref="ReplayState.Fingerprint"/>, or null if it is not known.</param>
     public string PathFor(string? fingerprint, TimeSpan length)
     {
-        const string unknown = "unknown";
         string[] paths = Directory.Exists(folder) ? Directory.GetFiles(folder, "*-*.json") : [];
         var near = paths.Select(path => (Path: path, Parts: Path.GetFileNameWithoutExtension(path).Split('-', 2)))
             .Select(f => (f.Path, Who: f.Parts[0], Away: double.TryParse(f.Parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double s) ? Math.Abs(s - length.TotalSeconds) : double.NaN))
-            .Where(f => f.Who == fingerprint ? f.Away <= LengthSlack.TotalSeconds : (fingerprint is null || f.Who == unknown) && f.Away <= LengthAlone.TotalSeconds)
+            .Where(f => f.Who == fingerprint ? f.Away <= LengthSlack.TotalSeconds : (fingerprint is null || f.Who == Unknown) && f.Away <= LengthAlone.TotalSeconds)
             .OrderBy(f => f.Who == fingerprint ? 0 : 1).ThenBy(f => f.Away).FirstOrDefault();
-        return near.Path ?? Path.Combine(folder, FormattableString.Invariant($"{fingerprint ?? unknown}-{length.TotalSeconds:0.0}.json"));
+        return near.Path ?? Path.Combine(folder, FormattableString.Invariant($"{fingerprint ?? Unknown}-{length.TotalSeconds:0.0}.json"));
     }
 
     /// <summary>
     /// Empty if there is no file yet. A damaged file is set aside and counts as empty.
     /// </summary>
+    /// <param name="before">The marks get ids below this one, because they are older than what was drawn since.</param>
     /// <exception cref="IOException">The file is there but cannot be used now. Do not save over it.</exception>
-    public static SavedReplay Load(string path)
+    public static SavedReplay Load(string path, long before = 0)
     {
         if (!File.Exists(path)) return new([], null);
         string text;
@@ -72,7 +73,7 @@ public sealed class ReplayFiles(string folder)
             catch (UnauthorizedAccessException e) { throw new IOException(e.Message, e); }
             return new([], null);
         }
-        return new([.. marks.Select((m, i) => ToStroke(m, i - marks.Count))], content.Window);
+        return new([.. marks.Select((m, i) => ToStroke(m, before - marks.Count + i))], content.Window);
     }
 
     /// <summary>Writes a new file and swaps it in, so a crash cannot leave half a file.</summary>
@@ -83,6 +84,12 @@ public sealed class ReplayFiles(string folder)
         string fresh = path + ".new";
         File.WriteAllText(fresh, JsonSerializer.Serialize(new Content(CurrentFormat, length.TotalSeconds, window, [.. strokes.Select(ToMark)]), Options));
         File.Move(fresh, path, overwrite: true);
+    }
+
+    /// <summary>Removes a file whose drawings are now in the replay's own file. One that names other players stays.</summary>
+    public static void DeleteUnknown(string path)
+    {
+        if (Path.GetFileName(path).StartsWith(Unknown + "-", StringComparison.Ordinal)) File.Delete(path);
     }
 
     private static bool IsGood(Mark? m) =>

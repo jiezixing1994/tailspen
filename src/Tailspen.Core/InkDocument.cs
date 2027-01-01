@@ -193,7 +193,8 @@ public sealed class InkDocument(bool fades, bool replay = false)
 
             foreach (Stroke s in reverse ? added : removed) _strokes.Remove(s);
             foreach (Stroke s in reverse ? removed : added) Show(s, now);
-            foreach ((Stroke s, TimeSpan? before) in change.Ended) s.Until = reverse ? before : change.EndedAt;
+            // Last first: a mark can be here twice, if the replay went back while it was being erased.
+            foreach ((Stroke s, TimeSpan? before) in change.Ended.Reverse()) s.Until = reverse ? before : change.EndedAt;
             to.Add(change with { MadeAt = now });
             Version++;
             ShowCurrent();

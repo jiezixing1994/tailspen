@@ -68,6 +68,14 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
         Tick(now);
     }
 
+    /// <summary>Finds out now, and not within <see cref="LookAfter"/>, whether the replay is covered.</summary>
+    public void LookAgain(TimeSpan now)
+    {
+        if (!IsConnected) return;
+        _lookAt = now;
+        Tick(now);
+    }
+
     public void Tick(TimeSpan now)
     {
         Follow(_league?.State, now);
@@ -137,12 +145,14 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     }
 
     /// <summary>Saves and lets go, for quitting and disconnecting. Waits a moment if it has to.</summary>
-    public void Close(TimeSpan now)
+    /// <returns>False if the last drawings could not be saved.</returns>
+    public bool Close(TimeSpan now)
     {
-        if (_drawings is null) return;
+        if (_drawings is not { } d) return true;
         _league?.Flush(TimeSpan.FromSeconds(0.5)); // the replay should go on if we paused it
-        for (int i = 0; i < 10 && !_drawings.Finish(_fingerprint, now); i++) Thread.Sleep(50);
+        for (int i = 0; i < 20 && !d.Finish(_fingerprint, now); i++) Thread.Sleep(50);
         Release(now);
+        return !d.HasUnsaved || d.CannotBeSaved; // the user already knows about the last one
     }
 
     public void DeleteDrawings() => _drawings?.Ink.DeleteAll();

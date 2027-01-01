@@ -52,7 +52,8 @@ League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSess
 - **Ordinary ink keeps fading behind a replay,** so old marks do not pop up when the replay closes.
 - **The document only changes on the live screen with no mark under way.** If League closes during a freeze, the marks are let go after it.
 - **Nothing is saved before the replay is recognized and its file is loaded.** Otherwise a new mark could replace an old file. Marks drawn before that are kept and join the loaded ones.
-- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored. If League has not said who played after 10 seconds, the exact length alone has to do.
+- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored. If League has not said who played after 10 seconds, the exact length alone has to do, in a file named `unknown-...`. If League says it later, those drawings move to the replay's own file. Two replays of the same length (to 0.1 second) share an `unknown` file, so deleting the drawings of one then deletes both.
+- **Whether another program covers League** is checked four times a second, and again when a mark or freeze starts. Without that, a mark drawn right after switching programs was saved in the replay.
 - **A busy file is tried again,** while loading, saving and for 5 seconds after the replay was closed. Only a file from a newer tailspen is left alone for good.
 - **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
 - **Another program in front of League:** marks are ordinary there. `LeagueWindow` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never opens the process.
@@ -69,7 +70,7 @@ League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSess
 
 It can also run on Linux under Wine 9 as a normal user, with a compositor. First turn off 3D drawing in Wine, in the registry: `HKCU\Software\Microsoft\Avalon.Graphics`, `DisableHWAcceleration` = 1 (DWORD). With it on, Wine's 3D layer now and then turns the drawing sheet solid black, or deadlocks inside Linux's display library while the screen is copied. Neither happened in 206 freezes with it off.
 
-Three checks fail there: "releasing the key", "tapping" and "clicks go through ink". Wine does not report the state of simulated keys. Releasing, tapping and clicking through work there with real key events, sent with `xdotool`. Quitting also hangs until the watchdog ends it, and windows can take a second or more to close.
+Three checks fail there: "releasing the key", "tapping" and "clicks go through ink". Wine does not report the state of simulated keys. Releasing, tapping and clicking through work there with real key events, sent with `xdotool`. Quitting also hangs until the watchdog ends it, and hiding or closing a window can block the program for 2 seconds. The message pill hides itself, so a tap of the draw key just then counts as a hold; wait about 4 seconds after a message before testing that.
 
 Wine accepts the call that hides our windows from the screen copy (cloaking) but ignores it. So only the wait below keeps live ink out of a frozen picture there.
 
