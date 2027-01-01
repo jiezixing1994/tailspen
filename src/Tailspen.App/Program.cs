@@ -78,8 +78,10 @@ internal static class Program
                 Tell("Another app already uses: " + string.Join(", ", controller.ConflictingKeys.Select(c => settings.Keys[c].Name())) + ". You can change keys in Settings.");
             else Tell($"Hold {draw} to draw. Press {freeze} to freeze the screen.");
             if (checking) return;
-            List<string> rescued = await Task.Run(() => new[] { settings.LessonFolder, settings.LastLessonFolder }.OfType<string>().Distinct().SelectMany(f => LessonFiles.Rescue(f, Log.Write)).ToList());
-            if (rescued.Count > 0) Tell($"A recorded lesson that was cut off has been saved: {Path.GetFileName(rescued[0])}{(rescued.Count > 1 ? $" and {rescued.Count - 1} more" : "")}");
+            var found = await Task.Run(() => new[] { settings.LessonFolder, settings.LastLessonFolder }.OfType<string>().Distinct().Select(f => LessonFiles.Rescue(f, Log.Write)).ToList());
+            List<string> rescued = [.. found.SelectMany(f => f.Saved)], broken = [.. found.SelectMany(f => f.Damaged)];
+            if (broken.Count > 0) Tell($"A recorded lesson that was cut off is damaged and may not play. It was kept: {Path.GetFileName(broken[0])}{(broken.Count > 1 ? $" and {broken.Count - 1} more" : "")}");
+            else if (rescued.Count > 0) Tell($"A recorded lesson that was cut off has been saved: {Path.GetFileName(rescued[0])}{(rescued.Count > 1 ? $" and {rescued.Count - 1} more" : "")}");
         };
 
         var menu = new Forms.ContextMenuStrip();

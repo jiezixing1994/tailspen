@@ -105,7 +105,7 @@ Everything comes with Windows 10 version 2004 and later. Nothing is shipped with
 - **Sound is written 0.25 seconds later than the picture,** because it arrives late.
 - **The file is written in pieces** (fragmented MP4, about three a second). Each has its own index, so a crash costs less than a second. An ordinary MP4 cannot be read without its last write.
 - **`Mp4Finisher` makes it ordinary, in place.** It adds one index at the end, flushes, and then a single 16-byte write turns everything before the index into video data. The video data is never copied, so this is quick for long lessons too. Before that write the file still works as pieces, so it can stop anywhere and be done again.
-- **`.unfinished.mp4`** marks a file that is being written. The next start finishes those (`LessonFiles.Rescue`).
+- **`.unfinished.mp4`** marks a file that is being written. The next start finishes those (`LessonFiles.Rescue`). A file that is damaged before its last piece is kept as it is, because finishing it would cut off the good video after the damage. Only a file under 2 MB with no video in it is deleted.
 - **If writing fails or the monitor changes its size,** the file is finished and the recording goes on in another one. After a failure it uses Windows' own encoder instead of the graphics card's.
 - **A monitor that is unplugged ends the recording.** Another monitor is never recorded instead.
 - **The microphone has three choices:** not chosen, none, or one. Starting needs a choice, and a missing microphone counts as not chosen. One that cannot be opened stops the start. Otherwise a whole lesson could be recorded without its voice.

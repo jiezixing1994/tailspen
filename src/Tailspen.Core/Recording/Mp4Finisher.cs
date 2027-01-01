@@ -78,6 +78,8 @@ public static class Mp4Finisher
             }
         }
     done:
+        // A crash costs only the last piece. With more after it, something in the middle is damaged, and cutting there would destroy good video.
+        if (PieceAfter(file, end)) throw new InvalidDataException("The video file is damaged in the middle.");
         if (!anyPiece) throw new EmptyException();
         if (head is null || tracks.All(t => t.Samples.Count == 0)) throw new InvalidDataException("The video file is damaged.");
 
@@ -99,6 +101,27 @@ public static class Mp4Finisher
     }
 
     // --- Reading
+
+    /// <summary>Whether another piece begins somewhere after the one that should begin at <paramref name="end"/>.</summary>
+    private static bool PieceAfter(FileStream file, long end)
+    {
+        const int Mark = 16; // the size and name of the piece, then those of its first box
+        var block = new byte[1 << 20];
+        for (long at = end + 1; at + Mark <= file.Length; at += block.Length - Mark + 1)
+        {
+            int count = (int)Math.Min(block.Length, file.Length - at);
+            file.Position = at;
+            file.ReadExactly(block, 0, count);
+            for (int i = 4; i + 12 <= count; i++)
+            {
+                int next = block.AsSpan(i, count - i).IndexOf("moof"u8);
+                if (next < 0) break;
+                i += next;
+                if (i + 12 <= count && block.AsSpan(i + 8, 4).SequenceEqual("mfhd"u8)) return true;
+            }
+        }
+        return false;
+    }
 
     private static (string Name, long End)? Header(FileStream file, long at)
     {

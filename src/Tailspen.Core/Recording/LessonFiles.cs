@@ -5,6 +5,9 @@ public static class LessonFiles
 {
     public const string Unfinished = ".unfinished.mp4";
 
+    /// <summary>Anything this large is kept, even if no video is found in it. Deleting cannot be undone.</summary>
+    private const long Smallest = 2_000_000;
+
     /// <summary>A name that is not taken, for a recording that starts now.</summary>
     public static string New(string folder, DateTime now)
     {
@@ -25,6 +28,7 @@ public static class LessonFiles
         result = null;
         problem = null;
         try { result = Patiently(() => Mp4Finisher.Finish(path)); }
+        catch (Mp4Finisher.EmptyException) when (new FileInfo(path).Length >= Smallest) { problem = "No video was found in it."; }
         catch (Mp4Finisher.EmptyException)
         {
             File.Delete(path);
@@ -65,10 +69,10 @@ public static class LessonFiles
     private static bool IsInUse(IOException e) => (e.HResult & 0xFFFF) is 32 or 33;
 
     /// <summary>Finishes what a crash or a power cut left behind.</summary>
-    /// <returns>The videos that were rescued.</returns>
-    public static IReadOnlyList<string> Rescue(string folder, Action<string> log)
+    /// <returns>The videos that were rescued, and the files that were kept but could not be made ordinary videos.</returns>
+    public static (IReadOnlyList<string> Saved, IReadOnlyList<string> Damaged) Rescue(string folder, Action<string> log)
     {
-        List<string> saved = [];
+        List<string> saved = [], damaged = [];
         string[] left = [];
         try { if (Directory.Exists(folder)) left = Directory.GetFiles(folder, "*" + Unfinished); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"{folder} could not be searched: {e.Message}"); }
@@ -76,11 +80,11 @@ public static class LessonFiles
         {
             try
             {
-                if (Finish(path, out _, out string? problem) is { } video && video != path) saved.Add(video);
+                if (Finish(path, out _, out string? problem) is { } video && video != path) (problem is null ? saved : damaged).Add(video);
                 if (problem is not null) log($"{path} could not be finished: {problem}");
             }
             catch (Exception e) { log($"{path} could not be finished: {e.Message}"); } // one bad file must not keep tailspen from starting
         }
-        return saved;
+        return (saved, damaged);
     }
 }

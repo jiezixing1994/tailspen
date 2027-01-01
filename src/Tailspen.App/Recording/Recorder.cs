@@ -154,7 +154,7 @@ internal sealed class Recorder
             Directory.CreateDirectory(_options.Folder);
             if (!HasSpace()) throw new InvalidOperationException("The disk with your lessons folder is almost full.");
             UpdateSources();
-            if (VoiceSource is { } voice && !Opens(voice.Opened, out string why))
+            if (VoiceSource is { } voice && !Opens(voice.Opened, out string why) && !_stop) // stopping closes it too
                 throw new InvalidOperationException(why);
 
             bool useCard = true;
@@ -244,6 +244,11 @@ internal sealed class Recorder
         {
             using var graphics = new Graphics();
             nint monitor = Screens.Handle(_options.Monitor);
+            for (int i = 0; monitor == 0 && i < 20 && !_stop; i++) // Windows may not list it for a moment while it changes its size
+            {
+                Thread.Sleep(100);
+                monitor = Screens.Handle(_options.Monitor);
+            }
             if (monitor == 0) throw new MonitorGoneException(); // never record another one without being asked
             using var screen = new ScreenSource(graphics, monitor);
             int width = screen.Width & ~1, height = screen.Height & ~1;
@@ -269,7 +274,11 @@ internal sealed class Recorder
             if (File.Exists(path))
             {
                 if (LessonFiles.Finish(path, out Mp4Finisher.Result? result, out string? problem) is { } video && pictures > 0) _files.Add(video);
-                if (problem is not null) Log.Write($"{path} was not finished: {problem}");
+                if (problem is not null)
+                {
+                    Log.Write($"{path} was not finished: {problem}");
+                    _problem = "The video was kept, but could not be finished. Some players may not open it.";
+                }
                 if (result is { } r && Math.Abs(r.SoundOff.TotalSeconds) > 0.5) Log.Write($"Sound and picture differ in length by {r.SoundOff.TotalSeconds:F2} s.");
             }
         }

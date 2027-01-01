@@ -185,7 +185,7 @@ public sealed class Mp4FinisherTests : IDisposable
             Assert.Equal(path, kept);
             Assert.NotNull(problem);
         }
-        Assert.Single(LessonFiles.Rescue(_folder, _ => { }));
+        Assert.Single(LessonFiles.Rescue(_folder, _ => { }).Saved);
     }
 
     [Fact]
@@ -255,12 +255,12 @@ public sealed class Mp4FinisherTests : IDisposable
         Save(Recorded.AsSpan(0, 500), "Lesson 2.unfinished.mp4"); // nothing in it
         Save("mine"u8, "Lesson 1.mp4");                           // never replaced
         Save("mine"u8, "holiday.mp4");
-        IReadOnlyList<string> saved = LessonFiles.Rescue(_folder, _ => { });
+        IReadOnlyList<string> saved = LessonFiles.Rescue(_folder, _ => { }).Saved;
         Assert.Equal([Path.Combine(_folder, "Lesson 1 (2).mp4")], saved);
         Assert.Equal(["Lesson 1 (2).mp4", "Lesson 1.mp4", "holiday.mp4"], Directory.GetFiles(_folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
         Assert.Equal("mine"u8, File.ReadAllBytes(Path.Combine(_folder, "Lesson 1.mp4")));
-        Assert.Empty(LessonFiles.Rescue(_folder, _ => { }));
-        Assert.Empty(LessonFiles.Rescue(Path.Combine(_folder, "none"), _ => { }));
+        Assert.Empty(LessonFiles.Rescue(_folder, _ => { }).Saved);
+        Assert.Empty(LessonFiles.Rescue(Path.Combine(_folder, "none"), _ => { }).Saved);
     }
 
     [Fact]
@@ -272,6 +272,31 @@ public sealed class Mp4FinisherTests : IDisposable
         Save(broken, "Lesson 1.unfinished.mp4");
         LessonFiles.Rescue(_folder, _ => { });
         Assert.Equal(Recorded.Length, new FileInfo(Path.Combine(_folder, "Lesson 1.mp4")).Length);
+    }
+
+    /// <summary>The size of a box is wrong, so nothing after it can be found by walking from box to box.</summary>
+    [Theory]
+    [InlineData("moov", 1, 0u)]
+    [InlineData("moof", 1, 0u)]
+    [InlineData("moof", 1, 0xFFFFFFFFu)]
+    [InlineData("moof", 2, 0u)]
+    [InlineData("mdat", 2, 0xFFFFFFFFu)]
+    public void Good_video_after_damage_is_never_cut_off(string box, int which, uint size)
+    {
+        byte[] broken = [.. Recorded];
+        int at = (int)Boxes(Recorded).Where(b => b.Name == box).ElementAt(which - 1).At;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(broken.AsSpan(at), size);
+        Save(broken, "Lesson 1.unfinished.mp4");
+        var (saved, damaged) = LessonFiles.Rescue(_folder, _ => { });
+        Assert.Empty(saved);
+        Assert.Equal(broken, File.ReadAllBytes(Assert.Single(damaged)));
+    }
+
+    [Fact]
+    public void A_large_file_without_video_is_kept()
+    {
+        Save([.. Recorded.AsSpan(0, 500), .. new byte[2_000_000]], "Lesson 1.unfinished.mp4");
+        Assert.Single(LessonFiles.Rescue(_folder, _ => { }).Damaged);
     }
 
     [Fact]
