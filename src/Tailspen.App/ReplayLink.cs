@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using Tailspen.Core;
 
@@ -46,7 +47,7 @@ internal sealed class ReplayLink : IDisposable
     private readonly Source[] _sources;
     private Source? _view;      // what the user is looking at
     private bool _elsewhere;    // the last mark was made beside it
-    private (Source Source, int Connection)? _resume; // we paused this
+    private (Source Source, ReplayState State)? _resume; // we paused this
     private TimeSpan _lookAt;
     private (string, string, bool, bool) _shown;
 
@@ -56,7 +57,7 @@ internal sealed class ReplayLink : IDisposable
         _settings = settings;
         _tell = tell;
         _league = new("Replay", "replays", (s, w) => w.Process == s.Clock?.State.ProcessId);
-        _videos = new("Video", "videos", (s, w) => s.Clock is WindowsMedia { Video: { } v } && TopWindows.NameOf(w.Process) == v.App && VideoClock.IsTitleOf(w.Title, v.Name));
+        _videos = new("Video", "videos", (s, w) => s.Clock is WindowsMedia { Video: { } v } && w.Browser == v.App && VideoClock.IsTitleOf(w.Title, v.Name));
         _sources = [_league, _videos];
     }
 
@@ -100,7 +101,7 @@ internal sealed class ReplayLink : IDisposable
             if (wanted && s.Clock is null) s.Clock = start();
             else if (!wanted && s.Clock is not null)
             {
-                Close(s, now);
+                Close([s], now);
                 s.Clock.Dispose();
                 s.Clock = null;
             }
@@ -232,19 +233,26 @@ internal sealed class ReplayLink : IDisposable
 
     /// <summary>Saves and lets go of everything, for quitting.</summary>
     /// <returns>False if the last drawings could not be saved.</returns>
-    public bool Close(TimeSpan now) => _sources.Select(s => Close(s, now)).ToArray().All(saved => saved);
+    public bool Close(TimeSpan now) => Close(_sources, now);
 
-    /// <summary>Waits a moment if it has to.</summary>
-    private bool Close(Source s, TimeSpan now)
+    /// <summary>Waits a moment if it has to, but not once for each: the watchdog ends a program that hangs.</summary>
+    private bool Close(Source[] sources, TimeSpan now)
     {
-        if (s.Drawings is not { } d) return true;
-        s.Clock?.Flush(TimeSpan.FromSeconds(0.5)); // it should go on if we paused it
-        for (int i = 0; i < 20 && !d.Finish(s.Fingerprint, now); i++) Thread.Sleep(50);
-        Release(s, now);
-        return !d.HasUnsaved || d.CannotBeSaved; // the user already knows about the last one
+        Source[] open = [.. sources.Where(s => s.Drawings is not null)];
+        ReplayDrawings[] drawings = [.. open.Select(s => s.Drawings!)];
+        var clock = Stopwatch.StartNew();
+        foreach (Source s in open) s.Clock?.Flush(TimeSpan.FromSeconds(Math.Max(0, 0.5 - clock.Elapsed.TotalSeconds))); // it should go on if we paused it
+        while (clock.Elapsed < TimeSpan.FromSeconds(1.5) && open.Count(s => !s.Drawings!.Finish(s.Fingerprint, now)) > 0) Thread.Sleep(50);
+        foreach (Source s in open) Release(s, now);
+        return drawings.All(d => !d.HasUnsaved || d.CannotBeSaved); // the user already knows about the last one
     }
 
-    public void DeleteDrawings() => _view?.Drawings?.Ink.DeleteAll();
+    /// <summary>Takes hold of the drawings in view now. Call the result once the user has confirmed: by then something else can be in view.</summary>
+    public Action? DeleteDrawings()
+    {
+        if (_view is not { Drawings: { IsLoaded: true } drawings } s) return null;
+        return () => { if (s.Drawings == drawings) drawings.Ink.DeleteAll(); };
+    }
 
     // --- Playing
 
@@ -252,15 +260,17 @@ internal sealed class ReplayLink : IDisposable
     /// <returns>False if none is playing there, so something else may need pausing.</returns>
     public bool PauseForFreeze()
     {
-        if (_view is not { State: not null, Clock: { IsPaused: false } clock }) return false;
+        if (_view is not { State: { } state, Clock: { IsPaused: false } clock }) return false;
         clock.Pause();
-        _resume = (_view, _view.Connection);
+        _resume = (_view, state);
         return true;
     }
 
     public void ResumeAfterFreeze()
     {
-        if (_resume is { } r && r.Source.State?.Connection == r.Connection) r.Source.Clock!.Play();
+        // After a short error in Windows the same video has a new connection.
+        if (_resume is { } r && r.Source.Clock?.State is { IsConnected: true } now && (now.Connection == r.State.Connection ||
+            now.Fingerprint is not null && now.Fingerprint == r.State.Fingerprint && (now.Playback.Length - r.State.Playback.Length).Duration() <= now.LengthSlack)) r.Source.Clock.Play();
         _resume = null;
     }
 

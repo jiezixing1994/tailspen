@@ -99,7 +99,7 @@ public sealed class ReplayFiles(string folder)
 
     private static bool IsGood(Mark? m) =>
         m is { Points.Length: >= 2, End.Length: 2 } && m.Points.Length % 2 == 0 && m.Points.Concat(m.End).All(v => Math.Abs(v) < 1e6) &&
-        Enum.IsDefined(m.Tool) && m.Tool != Tool.Eraser && Enum.IsDefined(m.Tip) && m.Size is > 0 and < 1000 &&
+        Enum.IsDefined(m.Tool) && m.Tool != Tool.Eraser && Enum.IsDefined(m.Tip) && m.Size is > 0 and < 10000 &&
         Math.Abs(m.From) < 1e6 && Math.Abs(m.Until ?? 0) < 1e6 && m.Fade is null or (> 0 and < 1e6) && (m.Tool == Tool.Text) == (m.Text is not null) &&
         m.Tool.IsOnGround() == (m.Ground is not null) && (m.Ground is not { } ground || ground.IsGood);
 

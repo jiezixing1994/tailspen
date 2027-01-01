@@ -262,6 +262,7 @@ internal sealed class SelfCheck
         Try("area brush", 0x22, false, () => Drag(0.6, 0.2, 0.9, 0.2), 0.75, 0.2, true);
         Try("ground circle", 0x22, true, () => Drag(0.85, 0.75, 0.95, 0.75), 0.947, 0.75, true);
         Check("a zone is see-through inside", IsTint(0.85, 0.75), Describe(0.85, 0.75));
+        Check("a zone has a rim", IsInk(0.947, 0.75), Describe(0.947, 0.75));
         Try("ground path", 0x2F, true, () => Drag(0.8, 0.42, 0.95, 0.42), 0.87, 0.42, true);
         Try("numbered steps", 0x14, true, () => { Drag(0.6, 0.5, 0.6, 0.5); Drag(0.7, 0.5, 0.7, 0.5); marks++; }, 0.6, 0.465, true);
 

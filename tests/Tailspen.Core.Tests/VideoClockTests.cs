@@ -138,6 +138,43 @@ public class VideoClockTests
     }
 
     [Fact]
+    public void Two_files_with_one_name_are_two_videos()
+    {
+        int first = Settle(Video("1.mp4", at: 599, artist: "")).Connection;
+        Assert.False(See(0.1, Video("1.mp4", at: 0, length: 601.5, artist: "")).IsConnected);
+        Assert.NotEqual(first, See(0.6, Video("1.mp4", at: 0, length: 601.5, artist: "")).Connection);
+    }
+
+    [Theory]
+    [InlineData(301)]  // in the middle of the video
+    [InlineData(500)]  // before a video that goes on where the user left it
+    public void A_long_advertisement_is_not_taken_for_a_stream(double back)
+    {
+        Settle(Video(at: 0, length: 90));
+        See(89, Video(at: 89, length: 90));
+        See(1, Video(at: back, length: 1200));
+        Assert.True(See(0.6, Video(at: back, length: 1200)).IsConnected);
+    }
+
+    [Fact]
+    public void A_stream_that_stops_growing_can_be_followed()
+    {
+        Settle(Video("Stream", at: 3590, length: 3600));
+        Assert.False(See(20, Video("Stream", at: 3610, length: 3620)).IsConnected);
+        Assert.False(See(30, Video("Stream", at: 3615, length: 3620)).IsConnected);
+        Assert.False(See(31, Video("Stream", at: 3615, length: 3620)).IsConnected); // at its end it may grow yet
+        Assert.True(See(1, Video("Stream", at: 100, length: 3620)).IsConnected);
+    }
+
+    [Fact]
+    public void A_stream_that_grows_in_small_steps_is_noticed()
+    {
+        Settle(Video("Stream", at: 3590, length: 3600));
+        for (int i = 1; i <= 5; i++) See(1, Video("Stream", at: 3590 + i, length: 3600 + i));
+        Assert.False(See(0.1, Video("Stream", at: 3595, length: 3605)).IsConnected);
+    }
+
+    [Fact]
     public void An_advertisement_before_the_video_is_not_taken_for_a_stream()
     {
         Settle(Video(at: 14, length: 15));

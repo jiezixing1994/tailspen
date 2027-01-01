@@ -125,6 +125,16 @@ public sealed class GroundZoneTests : IDisposable
         Assert.StartsWith("{\"Format\":1,", File.ReadAllText(path));
     }
 
+    [Fact] public void Marks_of_every_size_a_tool_offers_come_back()
+    {
+        string path = Path.Combine(_folder, "a-1.json");
+        List<Stroke> all = [];
+        foreach (Tool tool in Enum.GetValues<Tool>().Where(t => t is not (Tool.Eraser or Tool.Text)))
+            all.AddRange([Drag(tool, Middle, new(1260, 590), tool.Sizes().Min), Drag(tool, Middle, new(1260, 590), tool.Sizes().Max)]);
+        ReplayFiles.Save(path, all, TimeSpan.FromSeconds(1), null);
+        Assert.Equal(all.Select(s => s.Style), ReplayFiles.Load(path).Strokes.Select(s => s.Style));
+    }
+
     [Theory] [InlineData("\"Tilt\":56", "\"Tilt\":5")] [InlineData("\"Ground\"", "\"Other\"")]
     public void A_zone_without_a_usable_camera_counts_as_damaged(string good, string bad)
     {

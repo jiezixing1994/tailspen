@@ -42,24 +42,32 @@ See-through circles and paths that look like they lie on the ground of the map.
 - The tilt fits League's normal camera, in a window or video that fills the screen. In a small video or with a free camera it is slightly off.
 - Zones lie over everything. They cannot go behind walls, champions or health bars, and do not follow the camera.
 
-## League replays
+## Replays and videos
 
-Drawings can belong to a moment in a replay. Rewind, and they come back. Open the same replay another day, and they are still there.
+Drawings can belong to a moment in a League replay or a video. Go back, and they return. Open it again another day, and they are still there.
+
+**Videos and YouTube:** open them in Chrome or Edge. A video file opens by dragging it into a tab. There is nothing to set up.
+
+**League replays:** connect once.
 
 1. Close League completely.
-2. In Settings, under **League replays**, choose **Connect to League**. tailspen adds the one line Riot documents for replay tools to League's settings. You do this once.
-3. Open a replay. tailspen says "Replay connected", and the toolbar gets three more buttons.
+2. In Settings, under **Replays and videos**, choose **Connect to League**. tailspen adds the one line Riot documents for replay tools to League's settings.
+3. Open a replay. tailspen says "Replay connected".
+
+While a replay or video is open, the toolbar has three more buttons.
 
 | Key | What it does |
 | --- | --- |
 | Alt + 1, Alt + 2 | Go to the previous or next drawing and pause there |
 | Alt + 3 | Draw ordinary marks instead, again to return |
 
-- Marks fade on the replay's clock. While it is paused, they stay.
-- Freezing also pauses the replay, and leaving lets it go on.
+- Marks fade on the clock of the replay or video. While it is paused, they stay.
+- Freezing also pauses it, and leaving lets it go on.
 - Undo, erase and clear only touch what you can see, or did in the last 10 seconds.
-- Marks stay at their place on the screen. They do not follow the camera.
-- Replays only open until League's next patch.
+- Marks stay at their place on the screen. They do not follow the camera, and they need the same window size as before. Full screen is the easiest.
+- A video needs sound. Chrome and Edge tell nothing about silent or muted ones. Turn the sound down in Windows instead.
+- Renaming a video file makes it a new video for tailspen.
+- Live streams are not followed. Replays only open until League's next patch.
 
 ## Good to know
 
@@ -70,7 +78,7 @@ Drawings can belong to a moment in a replay. Rewind, and they come back. Open th
 - Full-screen games must run in borderless or windowed mode for ink to show.
 - **Run self-check** in the menu near the clock tests tailspen on your computer in a minute or two and opens a report.
 
-Settings, the drawings of your replays and the log are in `%LOCALAPPDATA%\tailspen`. tailspen never uses the internet. It only talks to League on the same computer, and only if you connect it.
+Settings, the drawings of your replays and videos, and the log are in `%LOCALAPPDATA%\tailspen`. tailspen never uses the internet. On the same computer it talks to League, if you connect it, and asks Windows what Chrome and Edge play. It stores no names of videos or players.
 
 ## Build
 

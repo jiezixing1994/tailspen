@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Tailspen.Core;
 using Windows.Media.Control;
 using Player = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
@@ -64,7 +65,6 @@ internal sealed class WindowsMedia : IClock
                 any = shared.Count > 0;
                 _state = _clock.Update([.. shared.Select(s => s.Media)], any || _clock.Video is not null ? TopWindows.Browsers() : [], Stopwatch.GetTimestamp());
                 _video = _clock.Video;
-                _trouble = "";
                 while (_orders.TryDequeue(out Order? order))
                 {
                     try { await DoAsync(order); }
@@ -78,8 +78,9 @@ internal sealed class WindowsMedia : IClock
                 if (e.Message != _trouble) Log.Write("Reading the video's time failed: " + e);
                 _trouble = e.Message;
                 while (_orders.TryDequeue(out _)) Interlocked.Decrement(ref _ordersOpen);
-                _state = _clock.Update([], [], Stopwatch.GetTimestamp()) with { Status = "Windows could not say what is playing" };
-                _video = null;
+                // The video stays for a moment, as it does in any short gap.
+                _state = _clock.Update([], TopWindows.Browsers(), Stopwatch.GetTimestamp());
+                _video = _clock.Video;
             }
             try { await _wake.WaitAsync(any || _state.IsConnected ? Following : Searching, _stop.Token); }
             catch (OperationCanceledException) { return; }
@@ -92,17 +93,31 @@ internal sealed class WindowsMedia : IClock
         var found = new List<(Player, SharedMedia)>();
         foreach (Player p in _manager.GetSessions()) // fresh ones each time: an old one may belong to a closed browser
         {
-            if (Browser(p.SourceAppUserModelId) is not { } app) continue;
-            var names = await p.TryGetMediaPropertiesAsync().AsTask().WaitAsync(CallLimit);
-            var info = p.GetPlaybackInfo();
-            var time = p.GetTimelineProperties();
-            bool playing = info.PlaybackStatus == Status.Playing;
-            double speed = info.PlaybackRate ?? 1;
-            // Browsers share a position only when something changes. From there it moves on by itself.
-            TimeSpan age = playing ? DateTimeOffset.Now - time.LastUpdatedTime : TimeSpan.Zero;
-            found.Add((p, new SharedMedia(app, names?.Title ?? "", names?.Artist ?? "", time.Position + age * speed, time.EndTime - time.StartTime, speed, playing, info.Controls.IsPlaybackPositionEnabled)));
+            try
+            {
+                if (await ReadAsync(p) is { } media) found.Add((p, media));
+            }
+            catch (Exception e) when (e is COMException or UnauthorizedAccessException or TimeoutException)
+            {
+                // Normal for a moment while a browser opens or closes. The others can still be read.
+                if (e.Message != _trouble) Log.Write("A browser did not say what it plays: " + e.Message);
+                _trouble = e.Message;
+            }
         }
         return found;
+    }
+
+    private static async Task<SharedMedia?> ReadAsync(Player p)
+    {
+        if (Browser(p.SourceAppUserModelId) is not { } app) return null;
+        var names = await p.TryGetMediaPropertiesAsync().AsTask().WaitAsync(CallLimit);
+        var info = p.GetPlaybackInfo();
+        var time = p.GetTimelineProperties();
+        bool playing = info.PlaybackStatus == Status.Playing;
+        double speed = info.PlaybackRate ?? 1;
+        // Browsers share a position only when something changes. From there it moves on by itself.
+        TimeSpan age = playing ? DateTimeOffset.Now - time.LastUpdatedTime : TimeSpan.Zero;
+        return new SharedMedia(app, names?.Title ?? "", names?.Artist ?? "", time.Position + age * speed, time.EndTime - time.StartTime, speed, playing, info.Controls.IsPlaybackPositionEnabled);
     }
 
     /// <summary>The browsers whose clock was measured. They name the window after the tab, which tells us where the video is.</summary>
@@ -136,7 +151,7 @@ internal sealed class WindowsMedia : IClock
     private async Task<(Player Player, SharedMedia Media)?> FindAsync(SharedMedia video)
     {
         foreach ((Player player, SharedMedia media) in await ReadAsync())
-            if (media.App == video.App && media.Name == video.Name && media.Artist == video.Artist && (media.Length - video.Length).Duration() <= ReplayFiles.LengthSlack) return (player, media);
+            if (media.IsSameAs(video)) return (player, media);
         return null;
     }
 

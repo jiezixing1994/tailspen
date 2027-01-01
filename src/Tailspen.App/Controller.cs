@@ -43,6 +43,7 @@ internal sealed class Controller : IDisposable
     private bool _keysSuspended;
     private bool _temporarySettings;
     private bool _drawingLive;
+    private bool _shooting; // a screenshot is about to be taken
     private int _leaveRequests; // Esc, lock and the like, so a freeze under way can tell it was called off
 
     /// <summary>A problem the user should know about.</summary>
@@ -184,11 +185,12 @@ internal sealed class Controller : IDisposable
         }
     }
 
-    public void DeleteReplayDrawings()
+    /// <summary>Takes hold of the drawings in view now. Call the result once the user has confirmed.</summary>
+    public Action? DeleteReplayDrawings() => Replay.DeleteDrawings() is not { } delete ? null : () =>
     {
-        Replay.DeleteDrawings();
+        delete();
         Sync();
-    }
+    };
 
     private void FollowReplay()
     {
@@ -244,6 +246,9 @@ internal sealed class Controller : IDisposable
         _editor?.Finish(keep: true);
         Session.Style = Tools.Style;
         HideRings();
+        // The mouse may stand still while the wheel changes the size. Not when it is on the toolbar.
+        (int x, int y) = Screens.Mouse;
+        if (InUse.FirstOrDefault(w => w.IsMouseOver) is { } under) ShowCursor(under, new(x, y));
         Tell(what);
         SaveSoon();
         Refreshed?.Invoke();
@@ -413,6 +418,7 @@ internal sealed class Controller : IDisposable
         {
             // Take our ink off the live screen and let that reach the monitor, or it would end up inside the picture.
             Replay.LookAgain(Now, pressed: false);
+            HideRings();
             bool hadInk = Session.LiveInk.Strokes.Count > 0 || Session.ActiveStroke is not null;
             Sync();
             if (hadInk)
@@ -505,9 +511,16 @@ internal sealed class Controller : IDisposable
 
     // --- Screenshots
 
-    private void TakeScreenshot()
+    private async void TakeScreenshot()
     {
+        if (_shooting || IsCapturing) return;
         _editor?.Finish(keep: true);
+        // The ring around the mouse is no drawing and should not be in the picture.
+        _shooting = true;
+        HideRings();
+        try { await FramesAsync(2); }
+        finally { _shooting = false; }
+        if (IsCapturing) return; // a freeze began meanwhile
         List<(Int32Rect Monitor, BitmapSource Picture)> screens;
         try { screens = CaptureScreens(withInk: true); }
         catch (Exception e)
@@ -672,9 +685,7 @@ internal sealed class Controller : IDisposable
             Session.PointerMove(p, Now, shift);
             if (Session.ActiveStroke is { } stroke)
                 foreach (ScreenWindow each in InUse) each.Ink.UpdateStroke(stroke); // it can cross monitors
-            if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
-            else if (Tools.Tool.IsOnGround() && Session.ActiveStroke is null && Session.IsDrawing)
-                w.Ink.ShowZone(GroundZone.Outline(GroundAt(p, w), Tools.Tool, p, p, Tools.Current.Size));
+            ShowCursor(w, p);
         };
         w.MouseGone += () => w.Ink.ShowRing(null, 0);
         w.Released += p =>
@@ -694,6 +705,15 @@ internal sealed class Controller : IDisposable
     /// <summary>The camera a zone drawn here has to match.</summary>
     private GroundView GroundAt(InkPoint p, ScreenWindow w) => Session.Surface == Surface.Board ? GroundView.Flat :
         GroundView.League(Replay.PictureAt(p) ?? new Area(w.Monitor.X, w.Monitor.Y, w.Monitor.Width, w.Monitor.Height));
+
+    /// <summary>Shows how large the eraser, brush or zone is, where the mouse is.</summary>
+    private void ShowCursor(ScreenWindow w, InkPoint p)
+    {
+        if (!Session.IsDrawing || _shooting) return;
+        if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
+        else if (Tools.Tool.IsOnGround() && Session.ActiveStroke is null)
+            w.Ink.ShowZone(GroundZone.Outline(GroundAt(p, w), Tools.Tool, p, p, Tools.Current.Size));
+    }
 
     private void HideRings()
     {
