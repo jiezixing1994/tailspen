@@ -25,6 +25,7 @@ internal readonly record struct TopWindow(nint Handle, int Process, Native.RECT 
 internal static class TopWindows
 {
     private static readonly ConcurrentDictionary<int, string> Names = new();
+    private static long _namesSince;
 
     /// <summary>From front to back. Leaves out small ones, hidden ones, and overlays that let clicks through and hide nothing.</summary>
     public static List<TopWindow> All()
@@ -48,17 +49,21 @@ internal static class TopWindows
     public static IReadOnlyList<BrowserWindow> Browsers() =>
         [.. All().Where(w => !w.Minimized).Select(w => (Window: w, Name: NameOf(w.Process))).Where(w => w.Name is "chrome" or "msedge").Select(w => new BrowserWindow(w.Name, w.Window.Title))];
 
+    /// <summary>The program a process runs, such as "chrome". Empty if it is gone.</summary>
     public static string NameOf(int process)
     {
-        if (Names.Count > 500) Names.Clear(); // Windows uses numbers again
-        return Names.GetOrAdd(process, id =>
+        // Finding a name is slow, but Windows gives the numbers of closed programs to new ones.
+        if (Environment.TickCount64 - Interlocked.Read(ref _namesSince) > 5000)
         {
-            try
-            {
-                using Process p = Process.GetProcessById(id);
-                return p.ProcessName.ToLowerInvariant();
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return ""; }
-        });
+            Names.Clear();
+            Interlocked.Exchange(ref _namesSince, Environment.TickCount64);
+        }
+        if (Names.TryGetValue(process, out string? known)) return known;
+        try
+        {
+            using Process p = Process.GetProcessById(process);
+            return Names[process] = p.ProcessName.ToLowerInvariant();
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return ""; }
     }
 }

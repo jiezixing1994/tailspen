@@ -35,15 +35,19 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **The toolbar asks for the mouse position on a timer.** Mouse events do not arrive over see-through pixels.
 - **A watchdog ends the program if its interface hangs for about 6 seconds.** A hung window over the whole screen would lock the user out.
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
-- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. The League client does not take part, so replays there are not paused.
+- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. It is only used when no followed replay or video is in view.
 
-## Replays
+## Replays and videos
 
 ```
-League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSession.UseReplay, SetReplayTime
+League          -> LeagueReplay               \
+                                               -> ReplayState -> ReplayLink.Tick -> InkSession.UseReplay, SetReplayTime
+Chrome and Edge -> WindowsMedia -> VideoClock /
 ```
 
-`LeagueReplay` asks Riot's Replay API on this computer for the time, ten times a second. `ReplayLink` gives the session a replay document in place of the ordinary live one. `ReplayDrawings` recognizes the replay, loads its marks and saves them. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
+Both sources are an `IClock` with a thread of its own. They read the time ten times a second and never change a state once it is given out. `ReplayLink` keeps the drawings of both loaded and gives the session a replay document in place of the ordinary live one. In the code, "replay" means either of the two unless it says League.
+
+`LeagueReplay` asks Riot's Replay API on this computer. `ReplayDrawings` recognizes the replay, loads its marks and saves them. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
 
 - **Frozen screen:** it uses the same document with its time held, so nothing is copied and undo carries over. A mark drawn there with fading off still ends after 3 seconds, or it would cover the rest of the replay.
 - **Nothing fades while the replay stands still.** Half-faded marks return to full strength, or a freeze could hold an almost invisible one.
@@ -53,11 +57,25 @@ League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSess
 - **The document only changes on the live screen with no mark under way.** If League closes during a freeze, the marks are let go after it.
 - **Nothing is saved before the replay is recognized and its file is loaded.** Otherwise a new mark could replace an old file. Marks drawn before that are kept and join the loaded ones.
 - **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored. If League has not said who played after 10 seconds, the exact length alone has to do, in a file named `unknown-...`. If League says it later, those drawings move to the replay's own file. Two replays of the same length (to 0.1 second) share an `unknown` file, so they then show and delete each other's drawings. A moved `unknown` file is kept as `.moved`. If a replay has both its own file and an `unknown` one, the second only joins when League names the players late.
-- **Whether another program covers League** is checked four times a second, and again when a mark or freeze starts. Without that, a mark drawn right after switching programs was saved in the replay.
+- **What the user looks at** (`ReplayLink.Look`) is checked four times a second, and again when a mark or freeze starts. Without that, a mark drawn right after switching programs was saved in the replay. The window under the mouse decides. With the mouse elsewhere, the last one stays until its middle is covered. A mark made elsewhere is an ordinary one.
+- **A freeze belongs to what was in view,** also for marks on another monitor's still.
 - **A busy file is tried again,** while loading, saving and for 5 seconds after the replay was closed. Only a file from a newer tailspen is left alone for good.
 - **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
 - **Another program in front of League:** marks are ordinary there. `LeagueWindow` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never opens the process.
 - **The certificate check is off for this connection only.** League signs its own, and the address is always this computer.
+
+### Videos
+
+Windows keeps a list of what is playing, for the media keys. `WindowsMedia` reads it and `VideoClock` decides, from plain data, which video is open.
+
+- **Only Chrome and Edge count.** They name their window after the tab in front, and that is how the video's window is found. Windows does not tell which window plays. Music from other programs never counts.
+- **Chromium shares a position only when something changes.** In between, the time is worked out from the last one and the speed. Measured: 0.08 seconds ahead while playing, exact when paused.
+- **A new name or length has to stay the same for half a second.** They change one after the other, and the drawings of one video could open on the next.
+- **Recognizing:** a code made from name and channel, plus the length. Files have no channel and need the exact length, because many are called `1.mp4`. The names are not stored. Videos have a folder of their own, so they never mix with replays.
+- **A browser shares one thing at a time.** Music started in another tab takes the place of the video. Every order looks the video up again first, so it cannot reach another tab.
+- **At the end Chromium stops sharing the video.** The drawings stay until the tab goes, and the time is the end.
+- **A length that grows as fast as time passes** is a live stream, which has no fixed time to tie marks to.
+- **Chromium shares nothing that has no sound,** or that never played with sound on.
 
 ## Docking
 
@@ -80,10 +98,13 @@ Use `FramesAsync`, for two reasons. WPF raises its rendering event several times
 
 ## Not proven yet
 
-tailspen has not run on real Windows. Unknown until it does: the speed goal (95% of ink on screen within 30 ms), typing over another program, several monitors with different scaling, drawing over the League client, and how fast it quits.
+On GitHub's Windows machine all checks pass, and so did a run with real Chrome and Edge, a video file, and a stand-in for League. Still unknown, because it needs the user's PC:
 
-Nor has it been tried with League itself. Unknown until then: whether the player list is available in replays, how exactly a seek lands, and whether the reported length is the same every time.
+- **Speed.** GitHub's machine misses the goal (95% of ink on screen within 30 ms) with up to 61 ms. Reading one pixel there already takes 16 ms, sometimes 29, and drawing without WPF or tailspen takes 32. So the goal cannot be met there. WPF adds up to one more screen refresh now and then. Our see-through sheet was no slower than an ordinary window.
+- **YouTube itself.** It did not play on that machine. Also what it shares during advertisements.
+- **League itself:** whether the player list is available in replays, how exactly a seek lands, and whether the reported length is the same every time.
+- Several monitors with different scaling, and how fast tailspen quits.
 
 ## Later
 
-Video files and YouTube on the clock: `MediaPauser` already finds the player, but many players do not tell Windows their time. Measure that on Z's PC first. Marks that follow League's camera need the camera's place and angle, from `/replay/render`.
+Marks that follow League's camera need the camera's place and angle, from `/replay/render`. Firefox shares its time too, but GitHub's machine has no sound device and Firefox shared nothing there, so it was not measured.

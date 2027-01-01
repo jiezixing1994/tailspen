@@ -147,8 +147,9 @@ internal sealed class SettingsWindow : Window
         _deleteDrawings = new Button { Content = "Delete this replay's drawings" };
         _deleteDrawings.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, $"Delete every drawing in the {_app.Replay.CanDelete} that is open? This cannot be undone.", "tailspen", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
-                _app.DeleteReplayDrawings();
+            Action? delete = _app.DeleteReplayDrawings();
+            if (delete is not null && MessageBox.Show(this, $"Delete every drawing in the {_app.Replay.CanDelete} that is open? This cannot be undone.", "tailspen", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
+                delete();
         };
         row.Children.Add(connect);
         row.Children.Add(_deleteDrawings);

@@ -78,8 +78,9 @@ internal sealed class WindowsMedia : IClock
                 if (e.Message != _trouble) Log.Write("Reading the video's time failed: " + e);
                 _trouble = e.Message;
                 while (_orders.TryDequeue(out _)) Interlocked.Decrement(ref _ordersOpen);
-                _state = _clock.Update([], [], Stopwatch.GetTimestamp()) with { Status = "Windows could not say what is playing" };
-                _video = null;
+                // The video stays for a moment, as it does in any short gap.
+                _state = _clock.Update([], TopWindows.Browsers(), Stopwatch.GetTimestamp());
+                _video = _clock.Video;
             }
             try { await _wake.WaitAsync(any || _state.IsConnected ? Following : Searching, _stop.Token); }
             catch (OperationCanceledException) { return; }

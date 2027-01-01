@@ -21,6 +21,11 @@ public sealed record ReplayState(int Connection, Playback Playback, long Taken, 
     /// <summary>Two lengths this close are the same replay or video.</summary>
     public TimeSpan LengthSlack { get; init; } = ReplayFiles.LengthSlack;
 
+    private static int _connections;
+
+    /// <summary>Never the same twice, also not for two sources or after one was turned off and on.</summary>
+    internal static int NewConnection() => Interlocked.Increment(ref _connections);
+
     public static ReplayState None(string status) => new(0, default, 0, null, null, false, status);
     public TimeSpan Time => Playback.TimeAfter(Stopwatch.GetElapsedTime(Taken));
 }
@@ -45,7 +50,6 @@ public sealed class LeagueReplay : IClock
     private readonly SemaphoreSlim _wake = new(0);
     private readonly Task _work;
     private volatile ReplayState _state;
-    private int _connections;
     private volatile int _ordersOpen;
     private volatile bool _orderedPause;
 
@@ -94,7 +98,7 @@ public sealed class LeagueReplay : IClock
                 if (!last.IsConnected || (now.Length - last.Playback.Length).Duration() > ReplayFiles.LengthSlack)
                 {
                     asked = 0;
-                    last = new ReplayState(++_connections, now, answered, await ReadProcessAsync(), null, false, "Connected");
+                    last = new ReplayState(ReplayState.NewConnection(), now, answered, await ReadProcessAsync(), null, false, "Connected");
                 }
                 _state = last with { Playback = now, Taken = answered, Busy = now.Seeking };
 

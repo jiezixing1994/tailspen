@@ -182,11 +182,12 @@ internal sealed class Controller : IDisposable
         }
     }
 
-    public void DeleteReplayDrawings()
+    /// <summary>Takes hold of the drawings in view now. Call the result once the user has confirmed.</summary>
+    public Action? DeleteReplayDrawings() => Replay.DeleteDrawings() is not { } delete ? null : () =>
     {
-        Replay.DeleteDrawings();
+        delete();
         Sync();
-    }
+    };
 
     private void FollowReplay()
     {

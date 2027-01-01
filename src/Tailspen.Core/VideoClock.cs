@@ -11,7 +11,13 @@ namespace Tailspen.Core;
 public sealed record SharedMedia(string App, string Name, string Artist, TimeSpan Position, TimeSpan Length, double Speed, bool Playing, bool CanSeek)
 {
     internal bool IsSameAs(SharedMedia other) =>
-        App == other.App && Name == other.Name && Artist == other.Artist && (Length - other.Length).Duration() <= VideoClock.SameLength;
+        App == other.App && Name == other.Name && Artist == other.Artist && (Length - other.Length).Duration() <= LengthSlack;
+
+    /// <summary>
+    /// How close two lengths of one video are. A browser can correct YouTube's a little while it loads. A file's is always
+    /// the same, and has to be: many recordings are called "1.mp4".
+    /// </summary>
+    internal TimeSpan LengthSlack => Artist.Length == 0 ? TimeSpan.FromSeconds(0.1) : ReplayFiles.LengthSlack;
 }
 
 /// <summary>A window of a browser. Its title starts with the name of the tab in front.</summary>
@@ -23,18 +29,11 @@ public readonly record struct BrowserWindow(string App, string Title);
 /// </summary>
 public sealed class VideoClock
 {
-    /// <summary>A browser can correct a length a little while it loads.</summary>
-    internal static readonly TimeSpan SameLength = TimeSpan.FromSeconds(2);
-
     /// <summary>Name and length change one after the other. Until they stay the same, they may belong to two videos.</summary>
     public static readonly TimeSpan SettleTime = TimeSpan.FromSeconds(0.5);
 
-    /// <summary>A file's length is always the same. File names are not: many recordings are called "1.mp4".</summary>
-    private static readonly TimeSpan FileLengthSlack = TimeSpan.FromSeconds(0.1);
+    private static readonly TimeSpan NearEnd = TimeSpan.FromSeconds(1.5), LiveSlack = TimeSpan.FromSeconds(10), LiveUntil = TimeSpan.FromMinutes(1);
 
-    private static readonly TimeSpan NearEnd = TimeSpan.FromSeconds(1.5), LiveEdge = TimeSpan.FromMinutes(1);
-
-    private int _connections;
     private int _connection;       // 0 until the video has settled
     private SharedMedia? _video;   // as last read
     private long _since, _read;
@@ -71,17 +70,20 @@ public sealed class VideoClock
 
         if (_video is null || !open.IsSameAs(_video))
         {
-            // A live stream grows while it is watched at its end. Every length would look like another video.
-            if (_video is { } last && last.App == open.App && last.Name == open.Name && open.Length > last.Length && last.Length > LiveEdge && open.Position > last.Length - LiveEdge)
+            // A live stream grows as fast as time passes. Every length would look like another video. After an
+            // advertisement the length changes too, but not by the time that passed.
+            if (_video is { } last && last.App == open.App && last.Name == open.Name && open.Length > last.Length && open.Position > last.Position &&
+                (open.Length - last.Length - Stopwatch.GetElapsedTime(_since, now)).Duration() < LiveSlack)
                 _live = (open.App, open.Name);
             _connection = 0;
             _since = now;
         }
         _video = open;
         _read = now;
+        if (_live is not null && Stopwatch.GetElapsedTime(_since, now) > LiveUntil) _live = null; // it stopped growing
         if (_live == (open.App, open.Name) || !open.CanSeek || open.Name.Length == 0 || open.Length <= TimeSpan.Zero) return Nothing("This video cannot be followed. Live streams have no fixed time", keep: true);
         _live = null;
-        if (_connection == 0 && Stopwatch.GetElapsedTime(_since, now) >= SettleTime) _connection = ++_connections;
+        if (_connection == 0 && Stopwatch.GetElapsedTime(_since, now) >= SettleTime) _connection = ReplayState.NewConnection();
         return _connection == 0 ? Nothing("Recognizing the video", keep: true) : State(open, now);
     }
 
@@ -89,10 +91,7 @@ public sealed class VideoClock
     {
         TimeSpan time = v.Position < TimeSpan.Zero ? TimeSpan.Zero : v.Position > v.Length ? v.Length : v.Position;
         // While a browser waits for data, it can call that playing at speed 0.
-        return new(_connection, new Playback(time, v.Length, v.Speed, !v.Playing || v.Speed == 0, false), now, null, Fingerprint(v), false, "Connected")
-        {
-            LengthSlack = v.Artist.Length == 0 ? FileLengthSlack : ReplayFiles.LengthSlack,
-        };
+        return new(_connection, new Playback(time, v.Length, v.Speed, !v.Playing || v.Speed == 0, false), now, null, Fingerprint(v), false, "Connected") { LengthSlack = v.LengthSlack };
     }
 
     private ReplayState Nothing(string status, bool keep = false)

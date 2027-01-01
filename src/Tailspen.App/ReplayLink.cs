@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using Tailspen.Core;
 
@@ -96,7 +97,7 @@ internal sealed class ReplayLink : IDisposable
             if (wanted && s.Clock is null) s.Clock = start();
             else if (!wanted && s.Clock is not null)
             {
-                Close(s, now);
+                Close([s], now);
                 s.Clock.Dispose();
                 s.Clock = null;
             }
@@ -228,19 +229,26 @@ internal sealed class ReplayLink : IDisposable
 
     /// <summary>Saves and lets go of everything, for quitting.</summary>
     /// <returns>False if the last drawings could not be saved.</returns>
-    public bool Close(TimeSpan now) => _sources.Select(s => Close(s, now)).ToArray().All(saved => saved);
+    public bool Close(TimeSpan now) => Close(_sources, now);
 
-    /// <summary>Waits a moment if it has to.</summary>
-    private bool Close(Source s, TimeSpan now)
+    /// <summary>Waits a moment if it has to, but not once for each: the watchdog ends a program that hangs.</summary>
+    private bool Close(Source[] sources, TimeSpan now)
     {
-        if (s.Drawings is not { } d) return true;
-        s.Clock?.Flush(TimeSpan.FromSeconds(0.5)); // it should go on if we paused it
-        for (int i = 0; i < 20 && !d.Finish(s.Fingerprint, now); i++) Thread.Sleep(50);
-        Release(s, now);
-        return !d.HasUnsaved || d.CannotBeSaved; // the user already knows about the last one
+        Source[] open = [.. sources.Where(s => s.Drawings is not null)];
+        ReplayDrawings[] drawings = [.. open.Select(s => s.Drawings!)];
+        var clock = Stopwatch.StartNew();
+        foreach (Source s in open) s.Clock?.Flush(TimeSpan.FromSeconds(Math.Max(0, 0.5 - clock.Elapsed.TotalSeconds))); // it should go on if we paused it
+        while (clock.Elapsed < TimeSpan.FromSeconds(1.5) && open.Count(s => !s.Drawings!.Finish(s.Fingerprint, now)) > 0) Thread.Sleep(50);
+        foreach (Source s in open) Release(s, now);
+        return drawings.All(d => !d.HasUnsaved || d.CannotBeSaved); // the user already knows about the last one
     }
 
-    public void DeleteDrawings() => _view?.Drawings?.Ink.DeleteAll();
+    /// <summary>Takes hold of the drawings in view now. Call the result once the user has confirmed: by then something else can be in view.</summary>
+    public Action? DeleteDrawings()
+    {
+        if (_view is not { Drawings: { IsLoaded: true } drawings } s) return null;
+        return () => { if (s.Drawings == drawings) drawings.Ink.DeleteAll(); };
+    }
 
     // --- Playing
 
