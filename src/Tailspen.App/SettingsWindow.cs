@@ -13,25 +13,49 @@ namespace Tailspen.App;
 /// <summary>Everything that can be set. Changes take effect at once, so there is no save button.</summary>
 internal sealed class SettingsWindow : Window
 {
+    /// <summary>One page for each thing the user may come here to change.</summary>
+    private enum Topic { General, Colors, Freeze, Replays, Recording, Hotkeys }
+
     private readonly Controller _app;
-    private readonly StackPanel _page = new() { Margin = new Thickness(28, 20, 28, 28), MaxWidth = 560 };
-    private readonly Dictionary<Command, Button> _keys = [];
-    private readonly TextBlock _keyMessage = Theme.Text("", 12, "Warning");
+    private readonly StackPanel _page = new() { Margin = new Thickness(32, 24, 32, 32), MaxWidth = 560 };
+    private readonly ScrollViewer _scroll;
+    private readonly Dictionary<Command, (Button Key, TextBlock Message)> _keys = [];
+    private Topic _topic;
     private Command? _listening;
 
     public SettingsWindow(Controller app)
     {
         _app = app;
         Title = "tailspen settings";
-        Width = 640;
-        Height = 760;
-        MinWidth = 520;
-        MinHeight = 400;
+        Width = 800;
+        Height = 660;
+        MinWidth = 640;
+        MinHeight = 420;
         Background = Theme.Brush("Page");
         FontFamily = Theme.Font;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
-        Content = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
+        var topics = new StackPanel { Width = 184, Margin = new Thickness(14, 20, 14, 14) };
+        TextBlock title = Theme.Text("Settings", 21, strong: true);
+        title.Margin = new Thickness(11, 0, 0, 14);
+        topics.Children.Add(title);
+        foreach (Topic topic in Enum.GetValues<Topic>())
+        {
+            var name = new TextBlock { Text = NameOf(topic), FontSize = 13 };
+            var choice = new RadioButton { Style = Theme.Style("Choice"), GroupName = "settings", Content = name, IsChecked = topic == _topic, Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 0, 0, 2), HorizontalContentAlignment = HorizontalAlignment.Left };
+            choice.Checked += (_, _) => Open(topic);
+            topics.Children.Add(choice);
+            _topics.Add(choice);
+        }
+        var side = new Border { Background = Theme.Brush("Side"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 1, 0), Child = topics };
+        DockPanel.SetDock(side, Dock.Left);
+        var all = new DockPanel();
+        all.Children.Add(side);
+        all.Children.Add(_scroll = new ScrollViewer { Content = _page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Content = all;
+
+        SourceInitialized += (_, _) => Native.DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, 1, sizeof(int));
         PreviewKeyDown += OnKey;
         Deactivated += (_, _) => StopListening();
         Closed += (_, _) => { StopListening(); _app.Refreshed -= OnRefreshed; };
@@ -39,8 +63,14 @@ internal sealed class SettingsWindow : Window
         Build();
     }
 
+    private readonly List<RadioButton> _topics = [];
     private CheckBox? _vertical;
     private Settings S => _app.Settings;
+
+    private static string NameOf(Topic topic) => topic switch
+    {
+        Topic.Colors => "Drawing and colors", Topic.Freeze => "Freeze and screenshots", Topic.Replays => "Replays and videos", Topic.Recording => "Recorded lessons", _ => topic.ToString(),
+    };
 
     /// <summary>The toolbar can also be turned by dragging it while this window is open.</summary>
     private void OnRefreshed()
@@ -60,66 +90,104 @@ internal sealed class SettingsWindow : Window
         S.TurnDock(upright, middle);
     }
 
+    private void Open(Topic topic)
+    {
+        StopListening();
+        _topic = topic;
+        Build();
+        _scroll.ScrollToTop();
+    }
+
+    /// <summary>For pictures in the documentation.</summary>
+    internal void ShowPage(int number) => _topics[number].IsChecked = true;
+
     private void Build()
     {
         _page.Children.Clear();
         _keys.Clear();
-        _page.Children.Add(Theme.Text("Settings", 24, strong: true));
+        (_vertical, _league, _videos, _deleteDrawings, _keep) = (null, null, null, null, null);
+        TextBlock title = Theme.Text(NameOf(_topic), 17, strong: true);
+        title.Margin = new Thickness(0, 0, 0, 10);
+        _page.Children.Add(title);
+        switch (_topic)
+        {
+            case Topic.General: BuildGeneral(); break;
+            case Topic.Colors: BuildColors(); break;
+            case Topic.Freeze: BuildFreeze(); break;
+            case Topic.Replays: BuildReplays(); break;
+            case Topic.Recording: BuildRecording(); break;
+            case Topic.Hotkeys: BuildHotkeys(); break;
+        }
+    }
 
-        Section("General");
+    private void BuildGeneral()
+    {
         Switch("Start with Windows", S.StartWithWindows, on => { S.StartWithWindows = on; Autostart.Set(on); });
-        Switch("Mouse wheel changes size while drawing", S.WheelChangesSize, on => S.WheelChangesSize = on);
-        Switch("Show a short note by the cursor", S.ShowHints, on => S.ShowHints = on);
-        _vertical = Switch("Vertical toolbar", S.IsDockUpright, TurnToolbar);
-        Switch("Tuck the toolbar away at the screen edge", S.TuckToolbar, on => S.TuckToolbar = on);
-        Switch("Ghost Mode: no toolbar, hotkeys only", S.GhostMode, on => S.GhostMode = on);
-        Switch("Bright ring around the mouse", S.Halo, on => S.Halo = on);
-        Swatches("Ring color", [S.HaloColor], (_, rgb) => S.HaloColor = rgb);
-
-        Section("Quick colors", "Click one to change it.");
-        Swatches(null, S.QuickColors, (i, rgb) => S.QuickColors[i] = rgb);
-
-        Section("Freeze and recap");
-        Switch("Pause the video when the screen freezes", S.PauseVideoOnFreeze, on => S.PauseVideoOnFreeze = on);
-        Switch("Lesson recap: save every frozen drawing", S.Recap, on => S.Recap = on);
-        Folder(S.RecapFolder, path => S.RecapFolder = path);
-
-        ClockSection();
-
-        Section("Screenshots", "Every screenshot is copied, ready to paste.");
-        Switch("Take the whole monitor without asking", S.ScreenshotWholeScreen, on => S.ScreenshotWholeScreen = on);
-        Switch("Also save as a file", S.ScreenshotSaves, on => S.ScreenshotSaves = on);
-        Folder(S.ScreenshotFolder, path => S.ScreenshotFolder = path);
-
-        Section("Whiteboard and blackboard");
-        Switch("Cover all monitors", S.BoardOnAllMonitors, on => S.BoardOnAllMonitors = on);
-
-        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the last three while a replay or video is open, the rest only while drawing.");
-        _page.Children.Add(_keyMessage);
-        ShowConflicts();
-        foreach (Command c in Enum.GetValues<Command>()) KeyRow(c);
-
-        var reset = new Button { Content = "Reset everything", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 28, 0, 0) };
+        Switch("Show short notes by the mouse", S.ShowHints, on => S.ShowHints = on);
+        Section("Toolbar", "Drag it to any edge of the screen.");
+        _vertical = Switch("Upright", S.IsDockUpright, TurnToolbar);
+        Switch("Tuck it away at the edge until the mouse gets there", S.TuckToolbar, on => S.TuckToolbar = on);
+        Switch($"Ghost Mode: hide it and use keys only ({_app.NameOfKey(Command.GhostMode)})", S.GhostMode, on => S.GhostMode = on);
+        Section("Start over");
+        var reset = new Button { Content = "Reset everything", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
         reset.Click += (_, _) =>
         {
             if (MessageBox.Show(this, "Put every setting, color, preset and hotkey back to how it started?", "tailspen", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
             Autostart.Set(false);
-            _app.UseSettings(new Settings());
+            _app.UseSettings(new Settings { KeysShown = true });
             Build();
         };
         _page.Children.Add(reset);
         TextBlock about = Theme.Text($"tailspen {typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3)}. It never goes online.", 12, "Quiet");
-        about.Margin = new Thickness(0, 16, 0, 0);
+        about.Margin = new Thickness(0, 24, 0, 0);
         _page.Children.Add(about);
+    }
+
+    private void BuildColors()
+    {
+        Switch("The mouse wheel changes the size", S.WheelChangesSize, on => S.WheelChangesSize = on);
+        Switch("Bright ring around the mouse", S.Halo, on => S.Halo = on);
+        Swatches("Color of the ring", [S.HaloColor], (_, rgb) => S.HaloColor = rgb);
+        Section("Quick colors", "Click one to change it.");
+        Swatches(null, S.QuickColors, (i, rgb) => S.QuickColors[i] = rgb);
+        Section("Whiteboard and blackboard");
+        Switch("Cover all monitors", S.BoardOnAllMonitors, on => S.BoardOnAllMonitors = on);
+    }
+
+    private void BuildFreeze()
+    {
+        Switch("Pause the video when the screen freezes", S.PauseVideoOnFreeze, on => S.PauseVideoOnFreeze = on);
+        Switch("Keep the last frozen drawing and the boards after closing", S.KeepDrawings, on => S.KeepDrawings = on);
+        Switch("Lesson recap: save a picture of every frozen drawing", S.Recap, on => S.Recap = on);
+        Folder(S.RecapFolder, path => S.RecapFolder = path);
+        Section("Screenshots", "Every screenshot is copied, ready to paste.");
+        Switch("Take the whole monitor without asking", S.ScreenshotWholeScreen, on => S.ScreenshotWholeScreen = on);
+        Switch("Also save as a file", S.ScreenshotSaves, on => S.ScreenshotSaves = on);
+        Folder(S.ScreenshotFolder, path => S.ScreenshotFolder = path);
+    }
+
+    private void BuildRecording()
+    {
+        Quiet("The voice, the sound and the size are chosen on the recording card. Finished lessons go here:");
+        Folder(S.LessonFolder, path => S.LessonFolder = path);
+    }
+
+    private void BuildHotkeys()
+    {
+        Quiet("Click a key, then press the new one. If another action has it, the two trade keys.");
+        KeyGroup("At any time", "With Ctrl, Alt or a function key, so that typing elsewhere still works.", Settings.IsGlobal);
+        KeyGroup("While you draw", $"Ctrl + Z and Ctrl + Y work too.", c => !Settings.IsGlobal(c) && !Settings.IsForReplay(c));
+        KeyGroup("While a replay or video is open", null, Settings.IsForReplay);
+        ShowConflicts();
     }
 
     private TextBlock? _league, _videos;
     private Button? _deleteDrawings;
     private CheckBox? _keep;
 
-    private void ClockSection()
+    private void BuildReplays()
     {
-        Section("Replays and videos", "Drawings belong to a moment in the replay or video and come back when you return to it.");
+        Quiet("Drawings belong to a moment in the replay or video and come back when you return to it.");
         _keep = Switch("Keep drawings with their moment", S.KeepWithReplay, on => S.KeepWithReplay = on);
         Switch("Videos and YouTube in Chrome and Edge", S.Videos, on =>
         {
@@ -129,9 +197,7 @@ internal sealed class SettingsWindow : Window
             ShowConflicts();
         });
         _page.Children.Add(_videos = Theme.Text("", 12, "Quiet"));
-        TextBlock league = Theme.Text("League replays");
-        league.Margin = new Thickness(0, 12, 0, 2);
-        _page.Children.Add(league);
+        Section("League replays");
         _page.Children.Add(_league = Theme.Text("", 12, "Quiet"));
         var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var connect = new Button { Content = S.LeagueReplays ? "Disconnect from League" : "Connect to League", Margin = new Thickness(0, 0, 6, 0) };
@@ -167,15 +233,19 @@ internal sealed class SettingsWindow : Window
         _keep!.IsChecked = S.KeepWithReplay;
     }
 
+    private void Quiet(string text)
+    {
+        TextBlock note = Theme.Text(text, 12, "Quiet");
+        note.Margin = new Thickness(0, -4, 0, 8);
+        _page.Children.Add(note);
+    }
+
     private void Section(string title, string? note = null)
     {
         TextBlock head = Theme.Text(title, 15, strong: true);
         head.Margin = new Thickness(0, 28, 0, 8);
         _page.Children.Add(head);
-        if (note is null) return;
-        TextBlock text = Theme.Text(note, 12, "Quiet");
-        text.Margin = new Thickness(0, -4, 0, 8);
-        _page.Children.Add(text);
+        if (note is not null) Quiet(note);
     }
 
     private CheckBox Switch(string name, bool on, Action<bool> changed)
@@ -263,7 +333,7 @@ internal sealed class SettingsWindow : Window
         row.Children.Add(text);
         pick.Click += (_, _) =>
         {
-            var dialog = new OpenFolderDialog { Title = "Save pictures in" };
+            var dialog = new OpenFolderDialog { Title = "Save in" };
             if (dialog.ShowDialog(this) != true) return;
             text.Text = dialog.FolderName;
             changed(dialog.FolderName);
@@ -290,7 +360,11 @@ internal sealed class SettingsWindow : Window
     {
         Command.Draw => "Draw (hold, or tap to keep on)",
         Command.Freeze => "Freeze the screen, or go back",
-        Command.GhostMode => "Ghost Mode",
+        Command.LastFrozen => "Bring back the last frozen drawing",
+        Command.Help => "Show the keys",
+        Command.GhostMode => "Ghost Mode: hide or show the toolbar",
+        Command.Record => "Record a lesson: open, start, stop",
+        Command.PauseRecording => "Pause the recording, or go on",
         Command.Leave => "Stop drawing, or go back",
         Command.Area => "Area brush",
         Command.GroundCircle => "Ground circle",
@@ -308,33 +382,40 @@ internal sealed class SettingsWindow : Window
         _ => c.ToString(),
     };
 
-    private void KeyRow(Command command)
+    private void KeyGroup(string title, string? note, Func<Command, bool> belongs)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
-        var key = new Button { Content = S.Keys[command].Name(), MinWidth = 150 };
-        DockPanel.SetDock(key, Dock.Right);
-        key.Click += (_, _) => Listen(command);
-        _keys[command] = key;
-        row.Children.Add(key);
-        row.Children.Add(Theme.Text(NameOf(command)));
-        _page.Children.Add(row);
+        Section(title, note);
+        foreach (Command command in Enum.GetValues<Command>().Where(belongs))
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            var key = new Button { Content = S.Keys[command].Name(), MinWidth = 150 };
+            DockPanel.SetDock(key, Dock.Right);
+            key.Click += (_, _) => Listen(command);
+            row.Children.Add(key);
+            row.Children.Add(Theme.Text(NameOf(command)));
+            _page.Children.Add(row);
+            TextBlock message = Theme.Text("", 12, "Warning");
+            message.Margin = new Thickness(0, 0, 0, 6);
+            message.Visibility = Visibility.Collapsed;
+            _page.Children.Add(message);
+            _keys[command] = (key, message);
+        }
     }
 
     private void Listen(Command command)
     {
         StopListening();
         _listening = command;
-        _keys[command].Content = "Press a key...";
+        _keys[command].Key.Content = "Press a key...";
         _app.KeysSuspended = true;
     }
 
     private void StopListening()
     {
-        if (_listening is not { } command) return;
+        if (_listening is null) return;
         _listening = null;
-        _keys[command].Content = S.Keys[command].Name();
         _app.KeysSuspended = false;
-        ShowConflicts();
+        ShowKeys();
     }
 
     private void OnKey(object sender, KeyEventArgs e)
@@ -345,21 +426,37 @@ internal sealed class SettingsWindow : Window
         e.Handled = true;
         ModifierKeys m = System.Windows.Input.Keyboard.Modifiers;
         var choice = new KeyChoice(Keyboard.ScanCode(KeyInterop.VirtualKeyFromKey(pressed)), m.HasFlag(ModifierKeys.Control), m.HasFlag(ModifierKeys.Shift), m.HasFlag(ModifierKeys.Alt));
-        if (choice.ScanCode == 0)
-        {
-            StopListening();
-            _keyMessage.Text = "That key cannot be used. Try another one.";
-            return;
-        }
-        Command? owner = S.Keys.Where(k => k.Key != command && k.Value == choice).Select(k => (Command?)k.Key).FirstOrDefault();
-        if (owner is null) S.Keys[command] = choice;
-        StopListening();
-        if (owner is { } other) _keyMessage.Text = $"{choice.Name()} is already used for \"{NameOf(other)}\". Change that one first.";
+        KeyChange change = S.ChangeKey(command, choice);
+        StopListening(); // takes the keys again, so a clash with another program is known below
+        if (change is { Changed: true, SwappedWith: { } other }) Say(other, $"Traded with \"{NameOf(command)}\".", "Quiet");
+        else if (!change.Changed) Say(command, choice.ScanCode == 0 ? "That key cannot be used. Try another one." :
+            change.SwappedWith is { } owner ? $"{choice.Name()} belongs to \"{NameOf(owner)}\", which works at any time and cannot take {S.Keys[command].Name()} for it. Give that one another key first." :
+            $"{choice.Name()} is needed for typing. Add Ctrl or Alt, or use a function key.", "Warning");
         _app.ApplySettings();
     }
 
-    private void ShowConflicts() => _keyMessage.Text = _app.ConflictingKeys.Count == 0 ? "" :
-        "Another app already uses: " + string.Join(", ", _app.ConflictingKeys.Select(c => $"{S.Keys[c].Name()} ({NameOf(c)})")) + ". Pick other keys for these.";
+    private void Say(Command command, string text, string color)
+    {
+        if (!_keys.TryGetValue(command, out var row)) return;
+        row.Message.Text = text;
+        row.Message.Foreground = Theme.Brush(color);
+        row.Message.Visibility = Visibility.Visible;
+    }
+
+    private void ShowKeys()
+    {
+        foreach ((Command command, (Button key, TextBlock message)) in _keys)
+        {
+            key.Content = S.Keys[command].Name();
+            message.Visibility = Visibility.Collapsed;
+        }
+        ShowConflicts();
+    }
+
+    private void ShowConflicts()
+    {
+        foreach (Command c in _app.ConflictingKeys) Say(c, "Another program already uses this key. Pick another one.", "Warning");
+    }
 }
 
 /// <summary>Starts tailspen when the user signs in, through their own part of the registry.</summary>

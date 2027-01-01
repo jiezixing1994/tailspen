@@ -45,8 +45,10 @@ internal sealed class OptionsPanel : Border
         _dashed.Click += (_, _) => app.Tools.SetDashed(_dashed.IsChecked == true);
         _picker.Picked += rgb => app.Tools.SetColor(rgb); // Tools is replaced when settings are reset
 
-        var tool = new StackPanel { Width = 236, Margin = new Thickness(0, 0, 26, 0) };
+        var tool = new StackPanel { Width = 264, Margin = new Thickness(0, 0, 26, 0) };
         tool.Children.Add(_title);
+        _shapes.Margin = _zones.Margin = new Thickness(-4, 9, 0, 0);
+        _tips.Margin = new Thickness(-4, 0, 0, 0);
         tool.Children.Add(_shapes);
         tool.Children.Add(_zones);
         tool.Children.Add(Pair("Size", _sizeText));
@@ -69,7 +71,12 @@ internal sealed class OptionsPanel : Border
         var all = new StackPanel();
         all.Children.Add(top);
         all.Children.Add(new Border { Height = 1, Background = Theme.Brush("Line"), Margin = new Thickness(0, 14, 0, 12) });
-        all.Children.Add(_presets);
+        var saved = new DockPanel();
+        TextBlock how = Theme.Text("Right-click one to save", 12, "Quiet");
+        DockPanel.SetDock(how, Dock.Right);
+        saved.Children.Add(how);
+        saved.Children.Add(_presets);
+        all.Children.Add(saved);
         Child = all;
         Refresh();
     }

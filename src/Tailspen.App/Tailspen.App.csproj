@@ -3,7 +3,8 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>tailspen</AssemblyName>
     <RootNamespace>Tailspen.App</RootNamespace>
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

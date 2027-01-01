@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
+using Tailspen.App.Recording;
 using Tailspen.Core;
 
 namespace Tailspen.App;
@@ -14,7 +15,7 @@ namespace Tailspen.App;
 /// </summary>
 internal sealed class SelfCheck
 {
-    private const ushort DrawScan = 0x29, CtrlScan = 0x1D, ShiftScan = 0x2A, EscScan = 0x01, SpaceScan = 0x39, ClearScan = 0x2E;
+    private const ushort DrawScan = 0x29, CtrlScan = 0x1D, ShiftScan = 0x2A, EscScan = 0x01, SpaceScan = 0x39, ClearScan = 0x2E, AltScan = 0x38, RecordScan = 0x0B, PauseScan = 0x0A;
     private const double GoalMs = 30;
 
     private readonly Controller _app;
@@ -44,10 +45,13 @@ internal sealed class SelfCheck
         Settings own = app.Settings;
         bool wasTemporary = app.HasTemporarySettings;
         string files = Directory.CreateTempSubdirectory("tailspen-check").FullName;
+        app.BackToLive(); // a drawing on a frozen screen becomes the last one, and comes back too
+        Action giveDrawingBack = app.LendDrawings(Path.Combine(files, "kept"));
         app.UseSettings(new Settings
         {
             GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false, Videos = false,
-            Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files,
+            Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files, KeysShown = true,
+            RecordMicrophone = "", LessonFolder = files, // the check never listens, except for the pictures
         }, temporary: true);
         var check = new SelfCheck(app, toolbar, pictures) { _files = files };
         try
@@ -62,8 +66,11 @@ internal sealed class SelfCheck
         {
             Key(DrawScan, up: true);
             Key(CtrlScan, up: true);
+            Key(AltScan, up: true);
+            app.Lessons.Close(TimeSpan.FromSeconds(3));
             Mouse(Native.MOUSEEVENTF_LEFTUP);
             app.Session.EnvironmentChanged(app.Now);
+            giveDrawingBack();
             check._target.Kill();
             app.UseSettings(own, wasTemporary);
             try { Directory.Delete(files, recursive: true); } catch (IOException) { }
@@ -101,10 +108,17 @@ internal sealed class SelfCheck
         Check("ink fades by itself", Strokes() == 0 && IsWhite(0.5, 0.2), Describe(0.5, 0.2));
 
         // Tap to keep drawing on
+        nint arrow = Pointer();
         Press(DrawScan);
         Check("tapping turns drawing on", Soon(() => _app.Session.Mode == InputMode.Latched), Ui(() => $"mode {_app.Session.Mode}"));
+        Check("the pointer shows it without moving the mouse", Soon(() => Pointer() != arrow));
+        nint pen = Pointer();
+        Press(0x1F); // the next color
+        Check("the pointer shows the color", Soon(() => Pointer() != pen && Pointer() != arrow));
+        Press(0x1E);
         Press(EscScan);
         Check("Esc turns drawing off", Soon(() => !_app.Session.IsDrawing));
+        Check("the pointer is the usual one again", Soon(() => Pointer() == arrow));
 
         // Freeze
         Hold(() => Drag(0.1, 0.4, 0.9, 0.4));
@@ -123,11 +137,44 @@ internal sealed class SelfCheck
         Press(EscScan);
         Settle();
         Check("Esc returns to the live screen", !Ui(() => _app.Session.IsDrawing) && !IsWhite(0.5, 0.7) && !IsInk(0.5, 0.6), Describe(0.5, 0.7));
+        PressAlt(DrawScan);
+        Check("the last frozen drawing comes back", Soon(() => _app.FrozenVisible) && Strokes() == 1 && IsWhite(0.5, 0.7) && IsInk(0.5, 0.6), Describe(0.5, 0.6));
+        using (var disk = new KeptDrawings(Path.Combine(_files, "kept"), _ => { }))
+        {
+            Check("the frozen drawing is kept on disk", Soon(() => disk.LoadFrozen() is { Strokes.Count: 1 } kept &&
+                kept.Screens.All(k => Pictures.Read(Path.Combine(disk.Folder, k.File!)).PixelWidth == (int)k.Monitor.Width)));
+        }
+        PressWithControl(0x2C);
+        Check("Ctrl + Z undoes, also there", Strokes() == 0);
+        PressWithControl(0x15);
+        Check("Ctrl + Y brings it back", Strokes() == 1);
+        DragTo(X(0.5), Y(0.55), X(0.5), Y(0.65), Native.MOUSEEVENTF_RIGHTDOWN, Native.MOUSEEVENTF_RIGHTUP);
+        Settle();
+        Check("the right button erases", Strokes() == 0 && IsWhite(0.5, 0.6), Describe(0.5, 0.6));
+        PressAlt(DrawScan);
+        Check("the same key leaves it", Soon(() => _app.Session.Surface == Surface.Live));
+        clicks = Clicks;
         PressFreezeAndWait(true);
         PressFreezeAndWait(false);
         Check("the freeze key also unfreezes", Ui(() => _app.Session.Surface) == Surface.Live);
         MakeTargetBlue(false);
         Settle();
+
+        // Two buttons at once: the app underneath must not hear of either
+        Key(DrawScan);
+        Thread.Sleep(120);
+        MoveTo(X(0.2), Y(0.3));
+        Mouse(Native.MOUSEEVENTF_LEFTDOWN);
+        MoveTo(X(0.5), Y(0.3));
+        Mouse(Native.MOUSEEVENTF_RIGHTDOWN);
+        Key(DrawScan, up: true);
+        Thread.Sleep(60);
+        Mouse(Native.MOUSEEVENTF_LEFTUP);
+        Settle();
+        Check("drawing goes on until both buttons are up", Ui(() => _app.Session.IsDrawing));
+        Mouse(Native.MOUSEEVENTF_RIGHTUP);
+        Check("then it ends", Soon(() => !_app.Session.IsDrawing && _app.Session.ActiveStroke is null) && Strokes() == 1 && Clicks == clicks);
+        Thread.Sleep(3300);
 
         // Every monitor
         foreach (Int32Rect m in Ui(Screens.All))
@@ -143,6 +190,7 @@ internal sealed class SelfCheck
         if (_pictures is not null) TakePictures();
 
         RecapAndScreenshot();
+        RecordLesson();
 
         // Speed
         Press(DrawScan);
@@ -152,7 +200,7 @@ internal sealed class SelfCheck
 
         Note("");
         Note("Not checked here, please try by hand: pausing the video, the toolbar's buttons, dragging the toolbar,");
-        Note("changing hotkeys, the ring around the mouse, starting with Windows, and drawing over a League replay.");
+        Note("recording your voice, changing hotkeys, the ring around the mouse, starting with Windows, and drawing over a League replay.");
     }
 
     /// <summary>The first start unpacks the program again, which can take a while.</summary>
@@ -193,6 +241,81 @@ internal sealed class SelfCheck
         Drag(0.1, 0.1, 0.6, 0.6);
         Check("a screenshot of an area is saved", Soon(() => SavedPictures == recaps + 2), $"{SavedPictures - recaps - 1} files");
         Press(EscScan);
+    }
+
+    /// <summary>Records a short lesson with a pause in it, then looks at the pictures in the file.</summary>
+    private void RecordLesson()
+    {
+        RecorderCard card = _app.Lessons;
+        Ui(() => { (_app.Settings.RecorderX, _app.Settings.RecorderY) = (X(1), Y(0.55)); return 0; }); // over the white target
+        PressAlt(RecordScan);
+        Check("the recording card opens", Soon(() => card.IsVisible && !card.IsRecording));
+        if (_pictures is not null)
+        {
+            if (SoundSource.Microphones() is [var first, ..]) Ui(() => { card.ChooseVoice(first.Id); return 0; });
+            Thread.Sleep(1500);
+            SaveCard("recording-choices");
+        }
+        PressAlt(RecordScan);
+        Check("the recording starts", Soon(() => card.IsRunning, 15), Ui(() => card.Message));
+        Hold(() => Drag(0.1, 0.25, 0.4, 0.25));
+        Thread.Sleep(400);
+        if (_pictures is not null) SaveCard("recording-running");
+        PressFreezeAndWait(true);
+        Drag(0.1, 0.45, 0.4, 0.45);
+        Thread.Sleep(600);
+        Check("the card stays above a frozen screen", Ui(() => card.IsOnTop));
+        PressAlt(PauseScan);
+        Check("the recording pauses", Soon(() => card.IsPaused));
+        TimeSpan paused = Ui(() => card.Length);
+        Press(EscScan);
+        MakeTargetBlue(true);
+        Thread.Sleep(1200);
+        MakeTargetBlue(false);
+        Settle();
+        Check("its clock stands still in a pause", Ui(() => card.Length) == paused);
+        PressAlt(PauseScan);
+        Thread.Sleep(900);
+        TimeSpan length = Ui(() => card.Length);
+        PressAlt(RecordScan);
+        Check("the lesson is saved", Soon(() => card.Last is { Files.Count: 1, Problem: null }, 15), Ui(() => card.Message));
+        if (_pictures is not null) SaveCard("recording-saved");
+        Ui(() => { card.Toggle(); card.Toggle(); return 0; }); // opens the choices and closes them
+        if (Ui(() => card.Last) is not { Files: [string file, ..] } lesson) return;
+        Check("its length leaves out the pause", Math.Abs((lesson.Length - length).TotalSeconds) < 1, $"{lesson.Length} and {length}");
+        if (_pictures is not null) File.Copy(file, Path.Combine(_pictures, "lesson.mp4"));
+
+        Int32Rect m = Ui(Screens.All).First(m => _area.X >= m.X && _area.X < m.X + m.Width && _area.Y >= m.Y && _area.Y < m.Y + m.Height);
+        bool live = false, frozen = false, blue = false, cardSeen = false, frame = false;
+        string colors = "";
+        foreach (VideoPicture p in VideoPicture.Read(file, lesson.Length, TimeSpan.FromSeconds(0.2)))
+        {
+            uint At(double x, double y) => p.At((X(x) - m.X) / (double)m.Width, (Y(y) - m.Y) / (double)m.Height);
+            live |= Red(At(0.25, 0.25));
+            frozen |= Red(At(0.25, 0.45));
+            blue |= (At(0.5, 0.1) & 0xFF) > 200 && At(0.5, 0.1) >> 16 < 60;
+            frame |= p.At(0.0005, 0.5) is var c && c >> 16 > 180 && (c >> 8 & 0xFF) > 150 && (c & 0xFF) < 100;
+            cardSeen |= At(0.9, 0.6) >> 16 < 200;
+            colors += $" {At(0.25, 0.25):X6}";
+        }
+        Check("the video shows marks on the live screen", live, colors);
+        Check("the video shows marks on a frozen screen", frozen);
+        Check("nothing from the pause is in the video", !blue);
+        Check("the recording card is not in the video", !cardSeen);
+        Check("Windows' yellow frame is not in the video", !frame);
+
+        static bool Red(uint c) => c >> 16 > 170 && (c >> 8 & 0xFF) < 120 && (c & 0xFF) < 120;
+    }
+
+    private void SaveCard(string name) => Pictures.SaveAsync(Ui(() => _app.Lessons.Picture()), _pictures!, name).Wait();
+    private void SaveWindow(string name, FloatingWindow window) => Pictures.SaveAsync(Ui(window.Picture), _pictures!, name).Wait();
+
+    private static void PressAlt(ushort scan)
+    {
+        Key(AltScan);
+        Press(scan);
+        Key(AltScan, up: true);
+        Settle();
     }
 
     /// <summary>
@@ -323,10 +446,10 @@ internal sealed class SelfCheck
         Int32Rect m = Whole;
         MoveTo(m.X + 30, m.Y + m.Height - 30);
         Settle();
-        Save("toolbar", new(m.X, m.Y, m.Width, 110));
+        SaveWindow("toolbar", _toolbar);
         Ui(() => { _app.Use(Tool.Arrow); _toolbar.Pose(options: true); return 0; });
         Settle();
-        Save("toolbar-options", new(m.X, m.Y, m.Width, Math.Min(620, m.Height)));
+        SaveWindow("toolbar-options", _toolbar);
         Ui(() => { _toolbar.Pose(options: false); _app.Session.SetDrawing(false, _app.Now); return 0; });
         foreach (DockEdge edge in Enum.GetValues<DockEdge>())
         {
@@ -336,9 +459,16 @@ internal sealed class SelfCheck
         }
         Ui(() => { _toolbar.Pose(options: false); _app.Settings.Dock = DockEdge.Top; _app.ApplySettings(); return 0; });
         SettingsWindow window = Ui(() => { var w = new SettingsWindow(_app); w.Show(); return w; });
+        foreach (int page in Enumerable.Range(0, 6))
+        {
+            Ui(() => { window.ShowPage(page); return 0; });
+            Settle();
+            Save($"settings-{page + 1}", m);
+        }
+        Ui(() => { _app.Keys.Open(welcome: true); return 0; });
         Settle();
-        Save("settings", m);
-        Ui(() => { window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
+        SaveWindow("keys", _app.Keys);
+        Ui(() => { _app.Keys.Hide(); window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
         Settle();
     }
 
@@ -406,13 +536,13 @@ internal sealed class SelfCheck
     private static bool IsNearWhite(uint c) => c >> 16 > 250 && (c >> 8 & 0xFF) > 250 && (c & 0xFF) > 250;
     private string Describe(double x, double y) => $"#{PixelAt(X(x), Y(y)):X6}";
 
-    /// <summary>Waits up to two seconds, so a slow computer is not mistaken for a broken one.</summary>
-    private bool Soon(Func<bool> condition)
+    /// <summary>Waits a while, so a slow computer is not mistaken for a broken one.</summary>
+    private bool Soon(Func<bool> condition, int seconds = 2)
     {
         var timer = Stopwatch.StartNew();
         while (!Ui(condition))
         {
-            if (timer.ElapsedMilliseconds > 2000) return false;
+            if (timer.Elapsed.TotalSeconds > seconds) return false;
             Thread.Sleep(20);
         }
         return true;
@@ -443,6 +573,21 @@ internal sealed class SelfCheck
         int width = Native.GetSystemMetrics(78), height = Native.GetSystemMetrics(79);
         Mouse(Native.MOUSEEVENTF_MOVE | Native.MOUSEEVENTF_ABSOLUTE | Native.MOUSEEVENTF_VIRTUALDESK,
             (int)(((x - left) + 0.5) * 65536 / width), (int)(((y - top) + 0.5) * 65536 / height));
+    }
+
+    /// <summary>What the pointer looks like, as Windows names it.</summary>
+    private static nint Pointer()
+    {
+        var info = new Native.CURSORINFO { Size = Marshal.SizeOf<Native.CURSORINFO>() };
+        return Native.GetCursorInfo(ref info) ? info.Cursor : 0;
+    }
+
+    private static void PressWithControl(ushort scan)
+    {
+        Key(CtrlScan);
+        Press(scan);
+        Key(CtrlScan, up: true);
+        Settle();
     }
 
     private static void PressWith(ushort scan, bool shift)
@@ -499,17 +644,17 @@ internal sealed class SelfCheck
 
     private void Drag(double x1, double y1, double x2, double y2) => DragTo(X(x1), Y(y1), X(x2), Y(y2));
 
-    private static void DragTo(int x1, int y1, int x2, int y2)
+    private static void DragTo(int x1, int y1, int x2, int y2, uint down = Native.MOUSEEVENTF_LEFTDOWN, uint up = Native.MOUSEEVENTF_LEFTUP)
     {
         MoveTo(x1, y1);
         Thread.Sleep(40);
-        Mouse(Native.MOUSEEVENTF_LEFTDOWN);
+        Mouse(down);
         for (int i = 1; i <= 12; i++)
         {
             MoveTo(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12);
             Thread.Sleep(8);
         }
-        Mouse(Native.MOUSEEVENTF_LEFTUP);
+        Mouse(up);
         Thread.Sleep(40);
     }
 }

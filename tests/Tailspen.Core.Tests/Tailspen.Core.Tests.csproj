@@ -11,4 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Tailspen.Core\Tailspen.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Recording/pieces.mp4" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

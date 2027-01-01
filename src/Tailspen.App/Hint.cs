@@ -10,12 +10,14 @@ namespace Tailspen.App;
 internal sealed class Hint : FloatingWindow
 {
     // One fixed size, mostly see-through: resizing the window for every text can show it cut off for a moment.
+    // Once open it stays open and only the note comes and goes, because showing a window again can flash its old picture.
     private const double WindowWidth = 460, WindowHeight = 44, FromMouse = 22;
 
     private readonly Border _note;
     private readonly TextBlock _text = Theme.Text("");
     private readonly Ellipse _dot = new() { Width = 10, Height = 10, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _hide = new() { Interval = TimeSpan.FromSeconds(1.2) };
+    private readonly DispatcherTimer _follow = new() { Interval = TimeSpan.FromMilliseconds(16) };
 
     public Hint() : base(clickThrough: true, hiddenFromStudents: true)
     {
@@ -29,7 +31,8 @@ internal sealed class Hint : FloatingWindow
             VerticalAlignment = VerticalAlignment.Top, Background = Theme.Brush("Panel"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(11), Padding = new Thickness(11, 6, 12, 6), Child = row,
         };
-        _hide.Tick += (_, _) => { _hide.Stop(); Hide(); };
+        _hide.Tick += (_, _) => Clear();
+        _follow.Tick += (_, _) => Follow();
     }
 
     public void Tell(string text, uint color, TimeSpan? duration = null)
@@ -37,7 +40,27 @@ internal sealed class Hint : FloatingWindow
         _text.Text = text;
         _dot.Fill = Theme.Ink(color);
         _dot.Stroke = Theme.Brush("Line");
+        _note.Visibility = Visibility.Visible;
         if (!IsVisible) Show();
+        Follow();
+        Raise();
+        _hide.Stop();
+        _hide.Interval = duration ?? TimeSpan.FromSeconds(1.2);
+        _hide.Start();
+        _follow.Start();
+    }
+
+    /// <summary>Takes the note away at once, so nothing competes with a mark that is being drawn.</summary>
+    public void Clear()
+    {
+        _hide.Stop();
+        _follow.Stop();
+        _note.Visibility = Visibility.Hidden;
+    }
+
+    /// <summary>Stays beside the mouse.</summary>
+    private void Follow()
+    {
         (int x, int y) = Screens.Mouse;
         // On the other side of the mouse where it would run off the monitor.
         Int32Rect m = Screens.At(x, y);
@@ -45,10 +68,6 @@ internal sealed class Hint : FloatingWindow
         bool left = x + FromMouse + width > m.X + m.Width, above = y + FromMouse + height > m.Y + m.Height;
         _note.HorizontalAlignment = left ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         MoveTo((int)(left ? x - FromMouse - width : x + FromMouse), (int)(above ? y - FromMouse - height : y + FromMouse));
-        Raise();
-        _hide.Stop();
-        _hide.Interval = duration ?? TimeSpan.FromSeconds(1.2);
-        _hide.Start();
     }
 }
 

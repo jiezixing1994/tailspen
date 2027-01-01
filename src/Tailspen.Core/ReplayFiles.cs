@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Tailspen.Core;
 
@@ -23,12 +22,10 @@ public sealed class ReplayFiles(string folder)
     /// <summary>Without knowing the players, only this close counts.</summary>
     private static readonly TimeSpan LengthAlone = TimeSpan.FromSeconds(0.1);
 
-    private static readonly JsonSerializerOptions Options = new() { Converters = { new JsonStringEnumConverter() }, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault };
+    private static readonly JsonSerializerOptions Options = SavedMark.Options;
 
-    /// <summary>Points are x, y, x, y and so on, to a tenth of a pixel. Times are replay seconds.</summary>
-    private sealed record Mark(Tool Tool, uint Color, double Size, double? Fade, bool Dashed, LineTip Tip, double[] Points, double[] End, double From, double? Until, string? Text, int Number, GroundView? Ground = null);
     private sealed record Header(int Format);
-    private sealed record Content(int Format, double Length, Area? Window, List<Mark> Marks);
+    private sealed record Content(int Format, double Length, Area? Window, List<SavedMark> Marks);
 
     public string Folder => folder;
 
@@ -67,13 +64,13 @@ public sealed class ReplayFiles(string folder)
             content = JsonSerializer.Deserialize<Content>(text, Options);
         }
         catch (Exception e) when (e is JsonException or NotSupportedException) { content = null; }
-        if (content?.Marks is not { } marks || marks.Any(m => !IsGood(m)))
+        if (content?.Marks is not { } marks || marks.Any(m => !SavedMark.IsGood(m)))
         {
             try { File.Move(path, Path.ChangeExtension(path, ".broken"), overwrite: true); }
             catch (UnauthorizedAccessException e) { throw new IOException(e.Message, e); }
             return new([], null);
         }
-        return new([.. marks.Select((m, i) => ToStroke(m, before - marks.Count + i))], content.Window);
+        return new([.. marks.Select((m, i) => m.ToStroke(before - marks.Count + i))], content.Window);
     }
 
     /// <summary>Writes a new file and swaps it in, so a crash cannot leave half a file.</summary>
@@ -82,7 +79,7 @@ public sealed class ReplayFiles(string folder)
         if (strokes.Count == 0 && !File.Exists(path)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string fresh = path + ".new";
-        File.WriteAllText(fresh, JsonSerializer.Serialize(new Content(strokes.Any(s => s.Ground is not null) ? CurrentFormat : 1, length.TotalSeconds, window, [.. strokes.Select(ToMark)]), Options));
+        File.WriteAllText(fresh, JsonSerializer.Serialize(new Content(strokes.Any(s => s.Ground is not null) ? CurrentFormat : 1, length.TotalSeconds, window, [.. strokes.Select(SavedMark.Write)]), Options));
         File.Move(fresh, path, overwrite: true);
     }
 
@@ -96,19 +93,4 @@ public sealed class ReplayFiles(string folder)
         try { File.Move(path, Path.ChangeExtension(path, ".moved"), overwrite: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the drawings are safe either way
     }
-
-    private static bool IsGood(Mark? m) =>
-        m is { Points.Length: >= 2, End.Length: 2 } && m.Points.Length % 2 == 0 && m.Points.Concat(m.End).All(v => Math.Abs(v) < 1e6) &&
-        Enum.IsDefined(m.Tool) && m.Tool != Tool.Eraser && Enum.IsDefined(m.Tip) && m.Size is > 0 and < 10000 &&
-        Math.Abs(m.From) < 1e6 && Math.Abs(m.Until ?? 0) < 1e6 && m.Fade is null or (> 0 and < 1e6) && (m.Tool == Tool.Text) == (m.Text is not null) &&
-        m.Tool.IsOnGround() == (m.Ground is not null) && (m.Ground is not { } ground || ground.IsGood);
-
-    private static Mark ToMark(Stroke s) => new(s.Style.Tool, s.Style.ColorRgb, s.Style.Size, s.Style.FadeAfter?.TotalSeconds, s.Style.Dashed, s.Style.Tip,
-        [.. s.Points.SelectMany(p => new[] { Math.Round(p.X, 1), Math.Round(p.Y, 1) })], [Math.Round(s.Tip.X, 1), Math.Round(s.Tip.Y, 1)],
-        s.From.TotalSeconds, s.Until?.TotalSeconds, s.Text, s.Number, s.Ground);
-
-    private static Stroke ToStroke(Mark m, long id) => new(id,
-        new InkStyle(m.Tool, m.Color & 0xFFFFFF, m.Size, m.Fade is { } f ? TimeSpan.FromSeconds(f) : null, m.Dashed, m.Tip),
-        m.Points.Chunk(2).Select(p => new InkPoint(p[0], p[1])), new InkPoint(m.End[0], m.End[1]),
-        TimeSpan.FromSeconds(m.From), m.Until is { } u ? TimeSpan.FromSeconds(u) : null) { Text = m.Text, Number = m.Number, Ground = m.Ground };
 }

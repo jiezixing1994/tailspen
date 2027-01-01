@@ -3,11 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace Tailspen.Core;
 
-/// <summary>Everything a hotkey can do. The first three work at any time, the last three while a replay is open, the rest only while drawing.</summary>
+/// <summary>Everything a hotkey can do. See <see cref="Settings.IsGlobal"/> and <see cref="Settings.IsForReplay"/> for when.</summary>
 public enum Command
 {
-    Draw, Freeze, GhostMode,
-    Leave, Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, GroundCircle, GroundPath, Text, Step, Eraser,
+    Draw, Freeze, LastFrozen, GhostMode, Record, PauseRecording,
+    Leave, Help, Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, GroundCircle, GroundPath, Text, Step, Eraser,
     Undo, Redo, Clear, PreviousColor, NextColor, FadeOnOff, FadeTime,
     Preset1, Preset2, Preset3, Preset4, Preset5,
     Whiteboard, Blackboard, Screenshot, Halo,
@@ -16,7 +16,19 @@ public enum Command
 
 /// <summary>A key by its place on the keyboard, so the layout stays under the left hand in any language.</summary>
 /// <param name="ScanCode">The key's position. 0x29 is the key above Tab.</param>
-public readonly record struct KeyChoice(uint ScanCode, bool Ctrl = false, bool Shift = false, bool Alt = false);
+public readonly record struct KeyChoice(uint ScanCode, bool Ctrl = false, bool Shift = false, bool Alt = false)
+{
+    public bool IsFunctionKey => ScanCode is >= 0x3B and <= 0x44 or 0x57 or 0x58;
+
+    /// <summary>Alone or with Shift this key writes something, or moves through a text. Taking it from other programs would break typing.</summary>
+    public bool IsForTyping => !Ctrl && !Alt && ScanCode is ((>= 0x02 and <= 0x1C) or (>= 0x1E and <= 0x28) or (>= 0x2B and <= 0x35) or 0x37 or 0x39 or (>= 0x47 and <= 0x53) or 0x56 or
+        0xE01C or 0xE035 or (>= 0xE047 and <= 0xE053 and not 0xE052)); // the number pad, arrows, Home, End, Page Up and Down, Delete
+}
+
+/// <summary>What came of giving a command another key.</summary>
+/// <param name="Changed">False if the key was refused.</param>
+/// <param name="SwappedWith">The command that had the key and now has the old one.</param>
+public readonly record struct KeyChange(bool Changed, Command? SwappedWith = null);
 
 public sealed record ToolSettings(double Size, bool Dashed = false, LineTip Tip = LineTip.None);
 
@@ -41,6 +53,9 @@ public sealed class Settings
     public bool ShowHints { get; set; } = true;
     public bool PauseVideoOnFreeze { get; set; } = true;
     public bool StartWithWindows { get; set; }
+
+    /// <summary>The card with the keys was shown at the first start.</summary>
+    public bool KeysShown { get; set; }
 
     public bool GhostMode { get; set; }
     public bool TuckToolbar { get; set; } = true;
@@ -80,6 +95,8 @@ public sealed class Settings
     public bool ScreenshotWholeScreen { get; set; }
     public bool ScreenshotSaves { get; set; } = true;
     public string ScreenshotFolder { get; set; } = "";
+    /// <summary>The last frozen drawing and the boards are kept on disk, for the next start.</summary>
+    public bool KeepDrawings { get; set; } = true;
     public bool Recap { get; set; }
     public string RecapFolder { get; set; } = "";
 
@@ -91,6 +108,21 @@ public sealed class Settings
 
     /// <summary>Marks on an open replay or video belong to its clock. Off means ordinary marks there too.</summary>
     public bool KeepWithReplay { get; set; } = true;
+
+    /// <summary>The microphone for recordings: null if the user has not chosen yet, empty for no voice, otherwise its id.</summary>
+    public string? RecordMicrophone { get; set; }
+    public bool RecordComputerSound { get; set; }
+
+    /// <summary>A small file instead of a sharp picture.</summary>
+    public bool RecordSmall { get; set; }
+    public string LessonFolder { get; set; } = "";
+
+    /// <summary>Where the last recording went. If tailspen stopped in the middle of it, the next start finishes it there.</summary>
+    public string? LastLessonFolder { get; set; }
+
+    /// <summary>The top right corner of the recording card in physical pixels, or null for its usual place.</summary>
+    public double? RecorderX { get; set; }
+    public double? RecorderY { get; set; }
 
     public Dictionary<Command, KeyChoice> Keys { get; set; } = [];
 
@@ -117,7 +149,10 @@ public sealed class Settings
     public static readonly IReadOnlyDictionary<Command, KeyChoice> DefaultKeys = new Dictionary<Command, KeyChoice>
     {
         [Command.Draw] = new(0x29), [Command.Freeze] = new(0x29, Ctrl: true), [Command.GhostMode] = new(0x29, Ctrl: true, Shift: true),
-        [Command.Leave] = new(0x01),
+        [Command.LastFrozen] = new(0x29, Alt: true),
+        // Away from Alt + 1 to 3, so a slip there does not end a recording.
+        [Command.Record] = new(0x0B, Alt: true), [Command.PauseRecording] = new(0x0A, Alt: true),
+        [Command.Leave] = new(0x01), [Command.Help] = new(0x3B),
         [Command.Pen] = new(0x10), [Command.Highlighter] = new(0x11), [Command.Arrow] = new(0x12), [Command.Eraser] = new(0x13),
         [Command.Line] = new(0x12, Shift: true), [Command.Text] = new(0x14), [Command.Step] = new(0x14, Shift: true),
         [Command.PreviousColor] = new(0x1E), [Command.NextColor] = new(0x1F),
@@ -132,10 +167,32 @@ public sealed class Settings
     };
 
     /// <summary>True for keys that work while the user is in another app.</summary>
-    public static bool IsGlobal(Command command) => command is Command.Draw or Command.Freeze or Command.GhostMode;
+    public static bool IsGlobal(Command command) => command is Command.Draw or Command.Freeze or Command.LastFrozen or Command.GhostMode or Command.Record or Command.PauseRecording;
 
     /// <summary>True for keys that work while a replay is in view.</summary>
     public static bool IsForReplay(Command command) => command is Command.PreviousDrawing or Command.NextDrawing or Command.KeepWithReplay;
+
+    /// <summary>
+    /// False for keys that would take typing away from other programs. Draw may have any key that writes nothing and
+    /// the one above Tab. The others outside drawing need Ctrl, Alt or a function key.
+    /// </summary>
+    public static bool CanHave(Command command, KeyChoice key) => key.ScanCode != 0 && (
+        command == Command.Draw ? key == DefaultKeys[command] || !key.IsForTyping :
+        !IsGlobal(command) && !IsForReplay(command) || key.Ctrl || key.Alt || key.IsFunctionKey);
+
+    /// <summary>Gives a command another key. If another command has it, the two trade keys.</summary>
+    public KeyChange ChangeKey(Command command, KeyChoice key)
+    {
+        if (!CanHave(command, key)) return new(false);
+        Command? other = Keys.Where(k => k.Key != command && k.Value == key).Select(k => (Command?)k.Key).FirstOrDefault();
+        if (other is { } owner)
+        {
+            if (!CanHave(owner, Keys[command])) return new(false, owner);
+            Keys[owner] = Keys[command];
+        }
+        Keys[command] = key;
+        return new(true, other);
+    }
 
     public Settings() => Repair();
 
@@ -171,6 +228,7 @@ public sealed class Settings
 
         ScreenshotFolder = OrDefault(ScreenshotFolder, Environment.SpecialFolder.MyPictures);
         RecapFolder = OrDefault(RecapFolder, Environment.SpecialFolder.MyDocuments);
+        LessonFolder = OrDefault(LessonFolder, Environment.SpecialFolder.MyVideos);
         return this;
 
         KeyChoice FreeKeyLike(KeyChoice key)

@@ -9,8 +9,16 @@ internal static class Theme
 {
     public static readonly FontFamily Font = new("Segoe UI");
 
-    public static void Load(Application app) =>
+    public static void Load(Application app)
+    {
+        // A tooltip is a window of its own. Like the toolbar and the cards it belongs to, it stays out of recordings.
+        EventManager.RegisterClassHandler(typeof(ToolTip), ToolTip.OpenedEvent, new RoutedEventHandler((tip, _) =>
+        {
+            if (PresentationSource.FromVisual((ToolTip)tip) is System.Windows.Interop.HwndSource window)
+                Native.SetWindowDisplayAffinity(window.Handle, Native.WDA_EXCLUDEFROMCAPTURE);
+        }));
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("pack://application:,,,/tailspen;component/Theme.xaml") });
+    }
 
     public static Brush Brush(string name) => (Brush)Application.Current.FindResource(name);
     public static Style Style(string name) => (Style)Application.Current.FindResource(name);
