@@ -35,12 +35,6 @@ jobs:
           Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           Get-CimInstance Win32_SoundDevice | Select-Object Name, Status
       - run: dotnet publish src/Tailspen.App -c Release -o publish
-      - run: probe/out/probe.exe
-        timeout-minutes: 2
-        continue-on-error: true
-      - run: probe/out/probe.exe "$PWD/publish/tailspen.exe"
-        timeout-minutes: 1
-        continue-on-error: true
       - name: The real program
         shell: pwsh
         run: |

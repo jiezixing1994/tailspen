@@ -25,16 +25,12 @@ public static class LessonFiles
         result = null;
         problem = null;
         try { result = Patiently(() => Mp4Finisher.Finish(path)); }
-        catch (InvalidDataException e)
+        catch (Mp4Finisher.EmptyException)
         {
-            // Less than the first second. Anything larger is kept for a person to look at.
-            if (new FileInfo(path).Length < 2_000_000)
-            {
-                File.Delete(path);
-                return null;
-            }
-            problem = e.Message;
+            File.Delete(path);
+            return null;
         }
+        catch (InvalidDataException e) { problem = e.Message; } // kept, a person or another program may get something out of it
         catch (IOException e) when (File.Exists(path) && !IsInUse(e)) { problem = e.Message; } // such as a full disk
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -73,8 +69,10 @@ public static class LessonFiles
     public static IReadOnlyList<string> Rescue(string folder, Action<string> log)
     {
         List<string> saved = [];
-        if (!Directory.Exists(folder)) return saved;
-        foreach (string path in Directory.GetFiles(folder, "*" + Unfinished))
+        string[] left = [];
+        try { if (Directory.Exists(folder)) left = Directory.GetFiles(folder, "*" + Unfinished); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log($"{folder} could not be searched: {e.Message}"); }
+        foreach (string path in left)
         {
             try
             {

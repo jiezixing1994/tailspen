@@ -208,7 +208,7 @@ public sealed class Mp4FinisherTests : IDisposable
             string path = Save(Recorded.AsSpan(0, length));
             TimeSpan now;
             try { now = Mp4Finisher.Finish(path)!.Length; }
-            catch (InvalidDataException)
+            catch (Mp4Finisher.EmptyException)
             {
                 Assert.Equal(Recorded[..length], File.ReadAllBytes(path)); // untouched
                 continue;
@@ -244,7 +244,7 @@ public sealed class Mp4FinisherTests : IDisposable
             byte[] broken = [.. Recorded];
             for (int k = 0; k < 20; k++) broken[random.Next(k < 15 ? 1300 : broken.Length)] = (byte)random.Next(256);
             try { Mp4Finisher.Finish(Save(broken)); }
-            catch (InvalidDataException) { }
+            catch (Exception e) when (e is InvalidDataException or Mp4Finisher.EmptyException) { }
         }
     }
 
@@ -261,6 +261,17 @@ public sealed class Mp4FinisherTests : IDisposable
         Assert.Equal("mine"u8, File.ReadAllBytes(Path.Combine(_folder, "Lesson 1.mp4")));
         Assert.Empty(LessonFiles.Rescue(_folder, _ => { }));
         Assert.Empty(LessonFiles.Rescue(Path.Combine(_folder, "none"), _ => { }));
+    }
+
+    [Fact]
+    public void A_damaged_lesson_is_never_deleted()
+    {
+        byte[] broken = [.. Recorded];
+        int first = broken.AsSpan().IndexOf("traf"u8);
+        broken.AsSpan(first, 400).Fill(0xFF);
+        Save(broken, "Lesson 1.unfinished.mp4");
+        LessonFiles.Rescue(_folder, _ => { });
+        Assert.Equal(Recorded.Length, new FileInfo(Path.Combine(_folder, "Lesson 1.mp4")).Length);
     }
 
     [Fact]

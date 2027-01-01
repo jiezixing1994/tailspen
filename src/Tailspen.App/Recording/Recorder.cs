@@ -104,6 +104,8 @@ internal sealed class Recorder
     {
         lock (_gate) _time?.Pause(SoundSource.Now);
         _stop = true;
+        // Not left to the recorder's thread, which an encoder can hold up.
+        Task.Delay(SoundDelay).ContinueWith(_ => CloseSources(), TaskScheduler.Default);
     }
 
     // --- Sound
@@ -266,7 +268,7 @@ internal sealed class Recorder
             }
             if (File.Exists(path))
             {
-                if (LessonFiles.Finish(path, out Mp4Finisher.Result? result, out string? problem) is { } video) _files.Add(video);
+                if (LessonFiles.Finish(path, out Mp4Finisher.Result? result, out string? problem) is { } video && pictures > 0) _files.Add(video);
                 if (problem is not null) Log.Write($"{path} was not finished: {problem}");
                 if (result is { } r && Math.Abs(r.SoundOff.TotalSeconds) > 0.5) Log.Write($"Sound and picture differ in length by {r.SoundOff.TotalSeconds:F2} s.");
             }

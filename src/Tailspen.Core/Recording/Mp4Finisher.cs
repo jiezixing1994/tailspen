@@ -26,6 +26,9 @@ public static class Mp4Finisher
     /// <param name="SoundOff">How much longer the sound is than the picture.</param>
     public sealed record Result(TimeSpan Length, TimeSpan SoundOff);
 
+    /// <summary>The recording ended before its first piece was written.</summary>
+    public sealed class EmptyException : Exception;
+
     /// <returns>Null if the file was already finished.</returns>
     /// <exception cref="InvalidDataException">There is no video in it.</exception>
     public static Result? Finish(string path)
@@ -42,6 +45,7 @@ public static class Mp4Finisher
         using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 1 << 16);
         byte[]? index = null, head = null;
         List<Track> tracks = [];
+        bool anyPiece = false;
         long end = 0, second = 0; // the end of the last whole piece, and of the first box
         (long Start, byte[] Box)? piece = null;
 
@@ -66,6 +70,7 @@ public static class Mp4Finisher
                     piece = (at, Read(file, at, box.End - at));
                     break;
                 case "mdat" when piece is { } p:
+                    anyPiece = true;
                     if (!AddPiece(tracks, p.Start, p.Box, box.End)) goto done;
                     piece = null;
                     end = box.End;
@@ -73,7 +78,8 @@ public static class Mp4Finisher
             }
         }
     done:
-        if (head is null || tracks.All(t => t.Samples.Count == 0)) throw new InvalidDataException("There is no video in this file.");
+        if (!anyPiece) throw new EmptyException();
+        if (head is null || tracks.All(t => t.Samples.Count == 0)) throw new InvalidDataException("The video file is damaged.");
 
         byte[] whole = Index(head, tracks, out Result result);
         file.SetLength(end); // takes away half a piece, and the index of an earlier try

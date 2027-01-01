@@ -47,7 +47,11 @@ internal static class Screens
     {
         var info = new Native.MONITORINFOEX();
         info.Info.Size = sizeof(Native.MONITORINFOEX);
-        return monitor != 0 && Native.GetMonitorInfo(monitor, ref info) ? new string(info.Device) : null;
+        if (monitor == 0 || !Native.GetMonitorInfo(monitor, ref info)) return null;
+        string output = new(info.Device);
+        // Windows may give the name of an unplugged monitor's output to another monitor, so the monitor itself belongs to it.
+        var device = new Native.DISPLAY_DEVICE { Size = sizeof(Native.DISPLAY_DEVICE) };
+        return Native.EnumDisplayDevices(output, 0, ref device, Native.EDD_GET_DEVICE_INTERFACE_NAME) ? $"{output} {new string(device.Id)}" : output;
     }
 
     /// <summary>The monitor with this name, or 0 if it is gone.</summary>
@@ -107,7 +111,7 @@ internal static class Screens
         bool IsFrame(int x, int y)
         {
             uint c = pixels[y * w + x];
-            return (c >> 16 & 0xFF) > 200 && (c >> 8 & 0xFF) > 180 && (c & 0xFF) < 110;
+            return (c >> 16 & 0xFF) > 180 && (c >> 8 & 0xFF) > 150 && (c & 0xFF) < 100; // a little see-through: 197, 167, 4 on black
         }
     }
 

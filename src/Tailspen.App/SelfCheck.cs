@@ -251,7 +251,7 @@ internal sealed class SelfCheck
             live |= Red(At(0.25, 0.25));
             frozen |= Red(At(0.25, 0.45));
             blue |= (At(0.5, 0.1) & 0xFF) > 200 && At(0.5, 0.1) >> 16 < 60;
-            frame |= p.At(0.0005, 0.5) is var c && c >> 16 > 200 && (c >> 8 & 0xFF) > 180 && (c & 0xFF) < 120;
+            frame |= p.At(0.0005, 0.5) is var c && c >> 16 > 180 && (c >> 8 & 0xFF) > 150 && (c & 0xFF) < 100;
             cardSeen |= At(0.9, 0.6) >> 16 < 200;
             colors += $" {At(0.25, 0.25):X6}";
         }

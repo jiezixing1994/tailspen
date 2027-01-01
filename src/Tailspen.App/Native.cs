@@ -144,6 +144,23 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool GetMonitorInfo(nint monitor, ref MONITORINFOEX info);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct DISPLAY_DEVICE
+    {
+        public int Size;
+        public fixed char Name[32];
+        public fixed char Text[128];
+        public int Flags;
+        public fixed char Id[128];
+        public fixed char Key[128];
+    }
+
+    public const uint EDD_GET_DEVICE_INTERFACE_NAME = 1;
+
+    [LibraryImport("user32", EntryPoint = "EnumDisplayDevicesW", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool EnumDisplayDevices(string device, uint index, ref DISPLAY_DEVICE found, uint flags);
+
     [LibraryImport("user32", EntryPoint = "GetWindowTextW")]
     public static unsafe partial int GetWindowText(nint hwnd, char* text, int size);
 
