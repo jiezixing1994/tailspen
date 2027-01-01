@@ -36,6 +36,11 @@ public sealed class InkSession
     private bool _mouseUsed;       // the mouse was used while the key was down, so it is a hold
     private bool _leaveWhenIdle;   // go to pointer, or off a frozen screen or board, once the mark is finished
     private bool _frozenUnderBoard;
+    private TimeSpan _typingFrom;  // the replay time at which the text was begun
+    private InkDocument _frozenInk = new(fades: false);
+    private readonly InkDocument _ordinaryInk = new(fades: true);
+
+    public InkSession() => LiveInk = _ordinaryInk;
 
     public event Action? Changed;
 
@@ -55,8 +60,11 @@ public sealed class InkSession
     /// <summary>Where text is being typed, or null.</summary>
     public InkPoint? TypingAt { get; private set; }
 
-    public InkDocument LiveInk { get; } = new(fades: true);
-    public InkDocument FrozenInk { get; private set; } = new(fades: false);
+    /// <summary>What the live screen shows: ordinary fading ink, or the marks of the open replay.</summary>
+    public InkDocument LiveInk { get; private set; }
+
+    /// <summary>A replay's marks belong to the moment that is frozen, so they need no document of their own.</summary>
+    public InkDocument FrozenInk => LiveInk.IsReplay ? LiveInk : _frozenInk;
     public InkDocument BoardInk => _boards[Board];
     public InkDocument Document => Surface switch { Surface.Live => LiveInk, Surface.Frozen => FrozenInk, _ => BoardInk };
 
@@ -122,10 +130,14 @@ public sealed class InkSession
     {
         if (Surface != Surface.Live) return;
         ResetInput(now);
-        LiveInk.Expire(now);
-        FrozenInk = new InkDocument(fades: false);
-        foreach (Stroke s in LiveInk.TakeAll()) FrozenInk.Add(s, now);
+        if (!LiveInk.IsReplay)
+        {
+            LiveInk.Expire(now);
+            _frozenInk = new InkDocument(fades: false);
+            foreach (Stroke s in LiveInk.TakeAll()) _frozenInk.Add(s, now);
+        }
         Surface = Surface.Frozen;
+        if (LiveInk.IsReplay) LiveInk.SetTime(LiveInk.Time, running: false);
         Changed?.Invoke();
     }
 
@@ -161,10 +173,37 @@ public sealed class InkSession
         Changed?.Invoke();
     }
 
+    // --- Replay
+
+    /// <summary>
+    /// Shows the marks of a replay on the live screen, or ordinary ink again. Ordinary marks keep fading meanwhile,
+    /// so old ones do not pop up when the replay closes.
+    /// </summary>
+    /// <param name="replay">A document made for a replay, or null.</param>
+    /// <returns>False if it has to wait for a mark, a frozen screen or a board. Ask again later.</returns>
+    public bool UseReplay(InkDocument? replay, TimeSpan now)
+    {
+        InkDocument wanted = replay ?? _ordinaryInk;
+        if (wanted == LiveInk) return true;
+        if (Surface != Surface.Live || IsBusy) return false;
+        LiveInk = wanted;
+        LiveInk.Expire(now);
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Moves the marks to this replay time. A frozen screen holds its moment.</summary>
+    /// <param name="running">False while paused. Marks are then fully visible.</param>
+    public void SetReplayTime(TimeSpan time, bool running)
+    {
+        if (LiveInk.IsReplay && !HasFrozenScreen && LiveInk.SetTime(time, running)) Changed?.Invoke();
+    }
+
     // --- Marks
 
     /// <param name="at">Where the mouse button went down.</param>
-    public void PointerDown(InkPoint at, TimeSpan now)
+    /// <param name="ground">The camera of the picture there, for zones. A board never has a ground.</param>
+    public void PointerDown(InkPoint at, TimeSpan now, GroundView? ground = null)
     {
         if (!IsDrawing || IsBusy) return;
         _mouseUsed = true;
@@ -176,13 +215,18 @@ public sealed class InkSession
                 break;
             case Tool.Text:
                 TypingAt = at;
+                _typingFrom = Document.Time;
                 break;
             case Tool.Step:
                 int next = Document.Strokes.Select(s => s.Number).DefaultIfEmpty().Max() + 1;
-                ActiveStroke = new Stroke(_nextId++, Style, at, now) { Number = next };
+                ActiveStroke = new Stroke(_nextId++, Style, at, now) { Number = next, From = Document.Time };
                 break;
             default:
-                ActiveStroke = new Stroke(_nextId++, Style, at, now);
+                ActiveStroke = new Stroke(_nextId++, Style, at, now)
+                {
+                    From = Document.Time,
+                    Ground = !Style.Tool.IsOnGround() ? null : Surface == Surface.Board ? GroundView.Flat : ground ?? GroundView.Flat,
+                };
                 break;
         }
         Changed?.Invoke();
@@ -212,20 +256,27 @@ public sealed class InkSession
         TypingAt = null;
         if (!string.IsNullOrWhiteSpace(text))
         {
-            var stroke = new Stroke(_nextId++, Style with { Tool = Tool.Text }, at, now) { Text = text };
+            var stroke = new Stroke(_nextId++, Style with { Tool = Tool.Text }, at, now) { Text = text, From = _typingFrom };
             stroke.Finish(end);
-            Document.Add(stroke, now);
+            Document.Add(stroke, now, onStill: Surface == Surface.Frozen);
         }
         FinishLeaving(now);
     }
 
-    public void Undo(TimeSpan now) { if (!IsBusy && Document.Undo(now)) Changed?.Invoke(); }
+    /// <returns>False if there was nothing to undo.</returns>
+    public bool Undo(TimeSpan now)
+    {
+        if (IsBusy || !Document.Undo(now)) return false;
+        Changed?.Invoke();
+        return true;
+    }
+
     public void Redo(TimeSpan now) { if (!IsBusy && Document.Redo(now)) Changed?.Invoke(); }
 
     public void Clear(TimeSpan now)
     {
         if (IsBusy) return;
-        Document.Clear();
+        Document.Clear(now);
         Changed?.Invoke();
     }
 
@@ -271,7 +322,7 @@ public sealed class InkSession
         else
         {
             if (Surface == Surface.Board) LiveInk.Resume(now);
-            else FrozenInk = new InkDocument(fades: false);
+            else _frozenInk = new InkDocument(fades: false);
             Surface = Surface.Live;
         }
         _frozenUnderBoard = false;
@@ -292,13 +343,13 @@ public sealed class InkSession
         if (IsErasing)
         {
             IsErasing = false;
-            Document.EndErase();
+            Document.EndErase(now);
         }
         if (ActiveStroke is { } s)
         {
             ActiveStroke = null;
             s.Finish();
-            Document.Add(s, now);
+            Document.Add(s, now, onStill: Surface == Surface.Frozen);
         }
     }
 }

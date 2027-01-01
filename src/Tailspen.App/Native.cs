@@ -135,6 +135,9 @@ internal static partial class Native
     [LibraryImport("user32", EntryPoint = "GetWindowTextW")]
     public static unsafe partial int GetWindowText(nint hwnd, char* text, int size);
 
+    [LibraryImport("user32", EntryPoint = "GetClassNameW")]
+    public static unsafe partial int GetClassName(nint hwnd, char* text, int size);
+
     [LibraryImport("user32", EntryPoint = "PostMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool PostMessage(nint hwnd, int message, nint wParam, nint lParam);
@@ -149,6 +152,36 @@ internal static partial class Native
 
     [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);
+
+    // --- Finding the window of a replay or video
+
+    public const int DWMWA_CLOAKED = 14;
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public delegate bool WindowEnumProc(nint hwnd, nint data);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(WindowEnumProc callback, nint data);
+
+    [LibraryImport("user32.dll")]
+    public static partial uint GetWindowThreadProcessId(nint hwnd, out uint process);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowVisible(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsIconic(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetWindowRect(nint hwnd, out RECT rect);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
 
     // --- Synthetic input, used only by the self-check
 

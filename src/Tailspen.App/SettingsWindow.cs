@@ -45,6 +45,7 @@ internal sealed class SettingsWindow : Window
     /// <summary>The toolbar can also be turned by dragging it while this window is open.</summary>
     private void OnRefreshed()
     {
+        ShowClocks();
         if (_vertical is not null) _vertical.IsChecked = S.IsDockUpright;
     }
 
@@ -83,6 +84,8 @@ internal sealed class SettingsWindow : Window
         Switch("Lesson recap: save every frozen drawing", S.Recap, on => S.Recap = on);
         Folder(S.RecapFolder, path => S.RecapFolder = path);
 
+        ClockSection();
+
         Section("Screenshots", "Every screenshot is copied, ready to paste.");
         Switch("Take the whole monitor without asking", S.ScreenshotWholeScreen, on => S.ScreenshotWholeScreen = on);
         Switch("Also save as a file", S.ScreenshotSaves, on => S.ScreenshotSaves = on);
@@ -91,7 +94,7 @@ internal sealed class SettingsWindow : Window
         Section("Whiteboard and blackboard");
         Switch("Cover all monitors", S.BoardOnAllMonitors, on => S.BoardOnAllMonitors = on);
 
-        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the rest only while drawing.");
+        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the last three while a replay or video is open, the rest only while drawing.");
         _page.Children.Add(_keyMessage);
         ShowConflicts();
         foreach (Command c in Enum.GetValues<Command>()) KeyRow(c);
@@ -108,6 +111,60 @@ internal sealed class SettingsWindow : Window
         TextBlock about = Theme.Text($"tailspen {typeof(SettingsWindow).Assembly.GetName().Version?.ToString(3)}. It never goes online.", 12, "Quiet");
         about.Margin = new Thickness(0, 16, 0, 0);
         _page.Children.Add(about);
+    }
+
+    private TextBlock? _league, _videos;
+    private Button? _deleteDrawings;
+    private CheckBox? _keep;
+
+    private void ClockSection()
+    {
+        Section("Replays and videos", "Drawings belong to a moment in the replay or video and come back when you return to it.");
+        _keep = Switch("Keep drawings with their moment", S.KeepWithReplay, on => S.KeepWithReplay = on);
+        Switch("Videos and YouTube in Chrome and Edge", S.Videos, on =>
+        {
+            S.Videos = on;
+            _app.ApplySettings();
+            _app.RegisterKeys();
+            ShowConflicts();
+        });
+        _page.Children.Add(_videos = Theme.Text("", 12, "Quiet"));
+        TextBlock league = Theme.Text("League replays");
+        league.Margin = new Thickness(0, 12, 0, 2);
+        _page.Children.Add(league);
+        _page.Children.Add(_league = Theme.Text("", 12, "Quiet"));
+        var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var connect = new Button { Content = S.LeagueReplays ? "Disconnect from League" : "Connect to League", Margin = new Thickness(0, 0, 6, 0) };
+        connect.Click += (_, _) =>
+        {
+            if (!S.LeagueReplays && !LeagueSetup.TurnOn(this)) return;
+            S.LeagueReplays = !S.LeagueReplays;
+            _app.ApplySettings();
+            _app.RegisterKeys();
+            ShowConflicts();
+            connect.Content = S.LeagueReplays ? "Disconnect from League" : "Connect to League";
+        };
+        _deleteDrawings = new Button { Content = "Delete this replay's drawings" };
+        _deleteDrawings.Click += (_, _) =>
+        {
+            Action? delete = _app.DeleteReplayDrawings();
+            if (delete is not null && MessageBox.Show(this, $"Delete every drawing in the {_app.Replay.CanDelete} that is open? This cannot be undone.", "tailspen", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
+                delete();
+        };
+        row.Children.Add(connect);
+        row.Children.Add(_deleteDrawings);
+        _page.Children.Add(row);
+        ShowClocks();
+    }
+
+    private void ShowClocks()
+    {
+        if (_league is null) return;
+        _league.Text = _app.Replay.LeagueStatus;
+        _videos!.Text = S.Videos ? _app.Replay.VideoStatus : "Turned off";
+        _deleteDrawings!.Content = $"Delete this {_app.Replay.CanDelete}'s drawings";
+        _deleteDrawings.Visibility = _app.Replay.CanDelete is not null ? Visibility.Visible : Visibility.Collapsed;
+        _keep!.IsChecked = S.KeepWithReplay;
     }
 
     private void Section(string title, string? note = null)
@@ -236,6 +293,8 @@ internal sealed class SettingsWindow : Window
         Command.GhostMode => "Ghost Mode",
         Command.Leave => "Stop drawing, or go back",
         Command.Area => "Area brush",
+        Command.GroundCircle => "Ground circle",
+        Command.GroundPath => "Ground path",
         Command.Step => "Numbered steps",
         Command.PreviousColor => "Previous color",
         Command.NextColor => "Next color",
@@ -243,6 +302,9 @@ internal sealed class SettingsWindow : Window
         Command.FadeTime => "Fade time, then turn the wheel",
         >= Command.Preset1 and <= Command.Preset5 => $"Preset {c - Command.Preset1 + 1}",
         Command.Halo => "Ring around the mouse",
+        Command.PreviousDrawing => "Go to the previous drawing",
+        Command.NextDrawing => "Go to the next drawing",
+        Command.KeepWithReplay => "Keep drawings with their moment, or not",
         _ => c.ToString(),
     };
 

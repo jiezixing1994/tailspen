@@ -46,7 +46,7 @@ internal sealed class SelfCheck
         string files = Directory.CreateTempSubdirectory("tailspen-check").FullName;
         app.UseSettings(new Settings
         {
-            GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false,
+            GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false, Videos = false,
             Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files,
         }, temporary: true);
         var check = new SelfCheck(app, toolbar, pictures) { _files = files };
@@ -202,6 +202,12 @@ internal sealed class SelfCheck
     private void Speed(string name, double[] others)
     {
         foreach (double y in others) Drag(0.1, y, 0.9, y);
+        if (others.Length == 0)
+        {
+            var reading = Stopwatch.StartNew();
+            for (int i = 0; i < 50; i++) PixelAt(X(0.5), Y(0.5));
+            Note($"  Reading the screen takes {reading.Elapsed.TotalMilliseconds / 50:F0} ms here. The times below include that.");
+        }
         var times = new List<double>();
         int missed = 0;
         const int steps = 100;
@@ -227,7 +233,8 @@ internal sealed class SelfCheck
         double p95 = times[(int)(times.Count * 0.95)];
         _fast &= p95 <= GoalMs;
         Check($"speed, {name}: ink always appears", missed == 0, $"{missed} of the first {times.Count + missed} missing");
-        // Reported, not a pass or fail: the build server has no graphics card. The goal is for the user's PC.
+        // Reported, not a pass or fail: on the build server reading the screen alone takes up to 29 ms, so the goal is
+        // out of reach there even without tailspen. The goal is for the user's PC.
         Note($"  SPEED {name}: half within {times[times.Count / 2]:F0} ms, 95% within {p95:F0} ms. Goal {GoalMs} ms: {(p95 <= GoalMs ? "met" : "NOT met")}");
         Thread.Sleep(3300);
     }
@@ -253,6 +260,10 @@ internal sealed class SelfCheck
         Check("box has a border", IsInk(0.2, 0.45), Describe(0.2, 0.45));
         Try("ellipse", 0x30, false, () => Drag(0.05, 0.7, 0.4, 0.95), 0.225, 0.7, true);
         Try("area brush", 0x22, false, () => Drag(0.6, 0.2, 0.9, 0.2), 0.75, 0.2, true);
+        Try("ground circle", 0x22, true, () => Drag(0.85, 0.75, 0.95, 0.75), 0.947, 0.75, true);
+        Check("a zone is see-through inside", IsTint(0.85, 0.75), Describe(0.85, 0.75));
+        Check("a zone has a rim", IsInk(0.947, 0.75), Describe(0.947, 0.75));
+        Try("ground path", 0x2F, true, () => Drag(0.8, 0.42, 0.95, 0.42), 0.87, 0.42, true);
         Try("numbered steps", 0x14, true, () => { Drag(0.6, 0.5, 0.6, 0.5); Drag(0.7, 0.5, 0.7, 0.5); marks++; }, 0.6, 0.465, true);
 
         PressWith(0x14, false);
@@ -390,6 +401,7 @@ internal sealed class SelfCheck
 
     private bool IsInk(double x, double y) => IsInkAt(X(x), Y(y));
     private bool IsWhite(double x, double y) => IsNearWhite(PixelAt(X(x), Y(y)));
+    private bool IsTint(double x, double y) => PixelAt(X(x), Y(y)) is var c && c >> 16 > 240 && (c >> 8 & 0xFF) is > 170 and < 235;
     // The live screen's mouse catcher takes 1 of 255 off.
     private static bool IsNearWhite(uint c) => c >> 16 > 250 && (c >> 8 & 0xFF) > 250 && (c & 0xFF) > 250;
     private string Describe(double x, double y) => $"#{PixelAt(X(x), Y(y)):X6}";

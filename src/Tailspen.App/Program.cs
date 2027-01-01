@@ -85,8 +85,8 @@ internal static class Program
         menu.Items.Add("Run self-check...", null, async (_, _) => await CheckFromMenu(controller, toolbar));
         menu.Items.Add("Quit", null, (_, _) =>
         {
-            if (!controller.PrepareToQuit())
-                MessageBox.Show($"The last lesson picture could not be saved in {controller.Settings.RecapFolder}.", "tailspen");
+            IReadOnlyList<string> lost = controller.PrepareToQuit();
+            if (lost.Count > 0) MessageBox.Show(string.Join("\n", lost), "tailspen");
             app.Shutdown();
         });
         app.SessionEnding += (_, _) => controller.PrepareToQuit();

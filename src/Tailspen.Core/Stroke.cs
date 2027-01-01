@@ -18,7 +18,19 @@ public sealed class Stroke
         _points.Add(_filter?.Next(start, now) ?? start);
     }
 
-    /// <summary>Increases with every mark, so sorting by it gives drawing order.</summary>
+    /// <summary>A finished mark as it was saved. Its points are final and must not be smoothed again.</summary>
+    internal Stroke(long id, InkStyle style, IEnumerable<InkPoint> points, InkPoint tip, TimeSpan from, TimeSpan? until)
+    {
+        Id = id;
+        Style = style;
+        _points.AddRange(points);
+        Tip = tip;
+        From = from;
+        Until = until;
+        IsFinished = true;
+    }
+
+    /// <summary>Increases with every mark, so sorting by it gives drawing order. Negative for marks loaded from a file.</summary>
     public long Id { get; }
     public InkStyle Style { get; }
 
@@ -34,10 +46,38 @@ public sealed class Stroke
     /// <summary>For numbered steps.</summary>
     public int Number { get; internal init; }
 
+    /// <summary>For zones on the ground: the camera they were drawn under. Null for all other marks.</summary>
+    public GroundView? Ground { get; internal init; }
+
     public bool IsFinished { get; private set; }
 
     /// <summary>When the fade clock started, or null while drawing or on a surface that keeps ink.</summary>
     public TimeSpan? ClockStart { get; private set; }
+
+    /// <summary>On a replay: the replay time the mark belongs to. It shows from here.</summary>
+    public TimeSpan From { get; internal set; }
+
+    /// <summary>On a replay: the replay time at which it is gone, or null if it stays.</summary>
+    public TimeSpan? Until { get; internal set; }
+
+    /// <summary>A seek can land slightly before the time asked for. The mark should show there too.</summary>
+    public static readonly TimeSpan EarlyShow = TimeSpan.FromSeconds(0.25);
+
+    /// <summary>True if the mark shows at this replay time.</summary>
+    public bool IsAt(TimeSpan time) => time >= From - EarlyShow && (Until is not { } until || time < until);
+
+    /// <summary>The same mark, read from another file. Files keep a tenth of a pixel.</summary>
+    public bool IsCopyOf(Stroke other)
+    {
+        return (From - other.From).Duration() < TimeSpan.FromMilliseconds(1) && Style == other.Style && Text == other.Text && Number == other.Number &&
+            Points.Count == other.Points.Count && Points.Zip(other.Points).All(p => Near(p.First, p.Second)) && Near(Tip, other.Tip) &&
+            (Ground is { } ground ? other.Ground is { } theirs && ground.IsNear(theirs) : other.Ground is null);
+
+        static bool Near(InkPoint a, InkPoint b) => Math.Abs(a.X - b.X) < 0.11 && Math.Abs(a.Y - b.Y) < 0.11;
+    }
+
+    /// <summary>Like <see cref="Fade"/>, on the replay clock.</summary>
+    public double FadeAt(TimeSpan time) => Until is { } until ? Math.Clamp((until - time) / FadeDuration, 0, 1) : 1;
 
     /// <param name="straight">Shift is down: snap lines to 45 degrees, boxes to squares and ellipses to circles.</param>
     internal void Extend(InkPoint raw, TimeSpan now, bool straight = false)
@@ -49,7 +89,8 @@ public sealed class Stroke
         }
         else if (Style.Tool is not (Tool.Step or Tool.Text))
         {
-            Tip = straight ? Straighten(raw) : raw;
+            // Zones are picked with Shift, which may still be down when the drag begins.
+            Tip = straight && !Style.Tool.IsOnGround() ? Straighten(raw) : raw;
         }
     }
 
@@ -75,8 +116,9 @@ public sealed class Stroke
     /// <summary>True if any part of this mark may lie in the given area.</summary>
     public bool Overlaps(double x, double y, double width, double height)
     {
-        double reach = Style.Size / 2;
-        IEnumerable<InkPoint> all = Style.Tool == Tool.Text ? [_points[0], Tip] : Outline().Append(Tip);
+        bool zone = Style.Tool.IsOnGround(); // its size is already in its outline
+        double reach = zone ? 0 : Style.Size / 2;
+        IEnumerable<InkPoint> all = Style.Tool == Tool.Text ? [_points[0], Tip] : zone ? Outline() : Outline().Append(Tip);
         double left = all.Min(p => p.X) - reach, right = all.Max(p => p.X) + reach, top = all.Min(p => p.Y) - reach, bottom = all.Max(p => p.Y) + reach;
         return left < x + width && right > x && top < y + height && bottom > y;
     }
@@ -95,13 +137,16 @@ public sealed class Stroke
                 return a.DistanceTo(p) <= reach + Style.Size / 2;
         }
 
-        reach += Style.Size / 2;
+        if (!Style.Tool.IsOnGround()) reach += Style.Size / 2;
         IReadOnlyList<InkPoint> path = Outline();
         if (path.Count == 1) return path[0].DistanceTo(p) <= reach;
         for (int i = 1; i < path.Count; i++)
             if (DistanceToSegment(p, path[i - 1], path[i]) <= reach) return true;
         return false;
     }
+
+    /// <summary>For zones on the ground: the outer or inner side of the rim.</summary>
+    public InkPoint[] ZoneEdge(bool inner) => GroundZone.Outline(Ground ?? GroundView.Flat, Style.Tool, _points[0], Tip, Style.Size, inner);
 
     private IReadOnlyList<InkPoint> Outline()
     {
@@ -115,6 +160,9 @@ public sealed class Stroke
                 double cx = (a.X + b.X) / 2, cy = (a.Y + b.Y) / 2, rx = (b.X - a.X) / 2, ry = (b.Y - a.Y) / 2;
                 return [.. Enumerable.Range(0, sides + 1).Select(i =>
                     new InkPoint(cx + rx * Math.Cos(2 * Math.PI * i / sides), cy + ry * Math.Sin(2 * Math.PI * i / sides)))];
+            case Tool.GroundCircle or Tool.GroundPath:
+                InkPoint[] edge = ZoneEdge(inner: false);
+                return [.. edge, edge[0]];
             case Tool.Arrow or Tool.Line:
                 return [a, b];
             default:
