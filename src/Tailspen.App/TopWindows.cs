@@ -18,7 +18,7 @@ internal readonly record struct TopWindow(nint Handle, int Process, Native.RECT 
         {
             char* text = stackalloc char[64];
             if (new string(text, 0, Native.GetClassName(Handle, text, 64)) != "Chrome_WidgetWin_1") return null; // everything built on Chromium
-            return TopWindows.NameOf(Process) is "chrome" or "msedge" and var name ? name : null;
+            return TopWindows.NameOf(Process) is ("chrome" or "msedge") and var name ? name : null;
         }
     }
 
