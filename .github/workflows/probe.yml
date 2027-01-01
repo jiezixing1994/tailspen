@@ -1,0 +1,21 @@
+# Temporary: measures what real browsers share with Windows. Removed before this is merged.
+name: Probe
+on:
+  push:
+    branches: ["claude/project-thread-6tdsx1"]
+    paths: ["probe/**"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build probe -c Release -o probe/out
+      - run: probe/out/probe.exe speed
+      - run: probe/out/probe.exe media "$PWD/probe"
+        shell: pwsh
