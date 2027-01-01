@@ -1,0 +1,37 @@
+name: Temporary lab
+on:
+  push:
+    branches: [claude/project-thread-k7j0k1]
+permissions:
+  contents: read
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Ink speed before and after the polish, in turns
+        shell: pwsh
+        run: |
+          foreach ($v in @(@('before','ba4c865'),@('after','2ea29ea'))) {
+            git worktree add --detach "..\$($v[0])" $v[1]
+            $f = "..\$($v[0])\src\Tailspen.App\SelfCheck.cs"; $t = [IO.File]::ReadAllText($f)
+            $n = [regex]::Replace($t, '(?m)^        FindTarget\(\);', "        FindTarget();`n        if (Environment.TickCount64 > 0) { Press(DrawScan); Speed(`"one`", []); Speed(`"ten`", [.. Enumerable.Range(0, 10).Select(i => 0.05 + i * 0.05)]); Press(EscScan); return; }")
+            if ($n -eq $t) { throw 'not patched' }
+            [IO.File]::WriteAllText($f, $n)
+          }
+          dotnet publish ..\before\src\Tailspen.App -c Release -o pub-before | Select-Object -Last 1
+          dotnet publish ..\after\src\Tailspen.App -c Release -o pub-after | Select-Object -Last 1
+          for ($i = 1; $i -le 8; $i++) {
+            $order = if ($i % 2) { 'before','after' } else { 'after','before' }
+            foreach ($v in $order) {
+              $p = Start-Process "pub-$v\tailspen.exe" -ArgumentList '--self-check',"$pwd\r.txt" -PassThru
+              if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host "$i $v did not finish"; continue }
+              Select-String -Path r.txt -Pattern 'SPEED (one|ten)|missing|Reading|FAIL' | ForEach-Object { Write-Host "RUN $i $v $($_.Line.Trim())" }
+            }
+          }
