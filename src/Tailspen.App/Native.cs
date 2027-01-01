@@ -19,7 +19,7 @@ internal static partial class Native
     public const uint MOD_SHIFT = 4;
     public const uint MOD_NOREPEAT = 0x4000;
 
-    public const int VK_SHIFT = 0x10;
+    public const int VK_SHIFT = 0x10, VK_LBUTTON = 1, VK_RBUTTON = 2, VK_MBUTTON = 4;
 
     public static readonly nint HWND_TOP = 0;
     public static readonly nint HWND_TOPMOST = -1;
@@ -30,6 +30,7 @@ internal static partial class Native
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
 
     public const int DWMWA_CLOAK = 13;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
     public const uint SRCCOPY = 0x00CC0020;
 
@@ -85,6 +86,30 @@ internal static partial class Native
 
     [LibraryImport("gdi32.dll")]
     public static partial nint CreateCompatibleBitmap(nint dc, int width, int height);
+
+    [LibraryImport("gdi32.dll")]
+    public static partial nint CreateBitmap(int width, int height, uint planes, uint bits, byte[] pixels);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO { public int IsIcon, X, Y; public nint Mask, Colors; }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial nint CreateIconIndirect(in ICONINFO info);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DestroyIcon(nint icon);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetCursorPos(int x, int y);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO { public int Size, Flags; public nint Cursor; public POINT At; }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetCursorInfo(ref CURSORINFO info);
 
     [LibraryImport("gdi32.dll")]
     public static partial nint SelectObject(nint dc, nint obj);
@@ -218,7 +243,7 @@ internal static partial class Native
     // --- Synthetic input, used only by the self-check
 
     public const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
-    public const uint MOUSEEVENTF_MOVE = 1, MOUSEEVENTF_LEFTDOWN = 2, MOUSEEVENTF_LEFTUP = 4;
+    public const uint MOUSEEVENTF_MOVE = 1, MOUSEEVENTF_LEFTDOWN = 2, MOUSEEVENTF_LEFTUP = 4, MOUSEEVENTF_RIGHTDOWN = 8, MOUSEEVENTF_RIGHTUP = 16;
     public const uint MOUSEEVENTF_VIRTUALDESK = 0x4000, MOUSEEVENTF_ABSOLUTE = 0x8000;
     public const uint KEYEVENTF_KEYUP = 2, KEYEVENTF_SCANCODE = 8;
 

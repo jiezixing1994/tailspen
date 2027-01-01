@@ -411,6 +411,7 @@ internal sealed class RecorderCard : FloatingWindow
                 _level.Visibility = voice is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
                 Note(_problem.Length > 0 ? _problem : voice switch
                 {
+                    null when _microphones.Count == 0 => "Connect a microphone and open this card again, or choose \"No voice\".",
                     null => "Choose your microphone. It is only used while this card is open.",
                     "" => "The video will have no voice.",
                     _ => VoiceTrouble(_tryOut) ?? "Say something. The bar should move.",
@@ -508,10 +509,22 @@ internal sealed class RecorderCard : FloatingWindow
         text.ClearValue(TextBlock.ForegroundProperty); // the style decides
         text.TextWrapping = TextWrapping.NoWrap;
         text.TextTrimming = TextTrimming.CharacterEllipsis;
-        text.MaxWidth = Inside - 24;
-        var option = new RadioButton { Style = Theme.Style("Choice"), GroupName = "lesson " + group, Content = text, IsChecked = chosen, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = tip ?? name };
+        text.MaxWidth = Inside - 48;
+        var option = new RadioButton { Style = Theme.Style("Choice"), GroupName = "lesson " + group, Content = group == "voice" ? WithDot(text, chosen) : text, IsChecked = chosen, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = tip ?? name };
         option.Click += (_, _) => choose();
         return option;
+    }
+
+    /// <summary>Names of microphones look like plain text. The dot shows that one of them has to be picked.</summary>
+    private static StackPanel WithDot(TextBlock text, bool chosen)
+    {
+        var dot = new Grid { Width = 14, Height = 14, Margin = new Thickness(0, 1, 9, 0) };
+        dot.Children.Add(new Ellipse { Stroke = Theme.Brush(chosen ? "Accent" : "Quiet"), StrokeThickness = 1.5 });
+        if (chosen) dot.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = Theme.Brush("Accent") });
+        var row = Row();
+        row.Children.Add(dot);
+        row.Children.Add(text);
+        return row;
     }
 
     private static Button Action(string name, Geometry icon, Action click, string key)

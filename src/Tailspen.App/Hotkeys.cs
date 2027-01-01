@@ -54,11 +54,24 @@ internal sealed class Hotkeys : IDisposable
     }
 
     /// <summary>Returns false if another app already owns the key.</summary>
-    public bool Add(Command command, KeyChoice key, Action pressed)
+    public bool Add(Command command, KeyChoice key, Action pressed) => Add(IdOf(command), key.Modifiers(), key.VirtualKey(), pressed);
+
+    /// <summary>A second key for something, by its letter instead of its place. Left out if it is already in use.</summary>
+    public void AddExtra(int number, uint modifiers, uint virtualKey, Action pressed) => Add(FirstExtra + number, modifiers, virtualKey, pressed);
+
+    public void RemoveExtras()
     {
-        // The command is the id. Reusing it matters: Windows only accepts ids below 0xC000.
-        int id = (int)command + 1;
-        if (!Native.RegisterHotKey(_receiver.Handle, id, Native.MOD_NOREPEAT | key.Modifiers(), key.VirtualKey())) return false;
+        foreach (int id in _actions.Keys.Where(id => id >= FirstExtra).ToArray()) Remove(id);
+    }
+
+    private const int FirstExtra = 1000;
+
+    // The command is the id. Reusing it matters: Windows only accepts ids below 0xC000.
+    private static int IdOf(Command command) => (int)command + 1;
+
+    private bool Add(int id, uint modifiers, uint virtualKey, Action pressed)
+    {
+        if (!Native.RegisterHotKey(_receiver.Handle, id, Native.MOD_NOREPEAT | modifiers, virtualKey)) return false;
         _actions[id] = pressed;
         return true;
     }
@@ -76,15 +89,16 @@ internal sealed class Hotkeys : IDisposable
         _releaseCheck.Start();
     });
 
-    public void Remove(Command command)
+    public void Remove(Command command) => Remove(IdOf(command));
+
+    private void Remove(int id)
     {
-        int id = (int)command + 1;
         if (_actions.Remove(id)) Native.UnregisterHotKey(_receiver.Handle, id);
     }
 
     public void RemoveAll()
     {
-        foreach (int id in _actions.Keys.ToArray()) Remove((Command)(id - 1));
+        foreach (int id in _actions.Keys.ToArray()) Remove(id);
     }
 
     private void CheckRelease()

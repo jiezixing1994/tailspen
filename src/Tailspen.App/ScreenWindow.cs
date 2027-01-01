@@ -23,6 +23,7 @@ internal sealed class ScreenWindow : Window
     private ScreenWindow(Int32Rect monitor, Brush fill, BitmapSource? picture, bool solid)
     {
         _monitor = monitor;
+        Picture = picture;
         Ink = new InkLayer(monitor, fill, picture);
         Content = Ink;
         Title = "tailspen";
@@ -41,8 +42,17 @@ internal sealed class ScreenWindow : Window
 
     public InkLayer Ink { get; }
     public Int32Rect Monitor => _monitor;
+    public BitmapSource? Picture { get; }
+
+    /// <summary>The button that started the mark under way. The other one is ignored until it is over.</summary>
+    private MouseButton? _button;
+
+    /// <summary>Where that button came up, while the other one is still down.</summary>
+    private InkPoint? _ended;
 
     public event Action<InkPoint>? Pressed;
+    /// <summary>The right button went down.</summary>
+    public event Action<InkPoint>? RightPressed;
     /// <summary>The mouse moved, with or without its button down.</summary>
     public event Action<InkPoint>? Moved;
     public event Action<InkPoint>? Released;
@@ -72,7 +82,11 @@ internal sealed class ScreenWindow : Window
     {
         nint style = Native.GetWindowLongPtr(_handle, Native.GWL_EXSTYLE);
         nint wanted = drawing ? style & ~Native.WS_EX_TRANSPARENT : style | Native.WS_EX_TRANSPARENT;
-        if (wanted != style) Native.SetWindowLongPtr(_handle, Native.GWL_EXSTYLE, wanted);
+        if (wanted == style) return;
+        Native.SetWindowLongPtr(_handle, Native.GWL_EXSTYLE, wanted);
+        // Windows only changes the pointer when the mouse moves. This counts as moving, without going anywhere.
+        (int x, int y) = Screens.Mouse;
+        if (Screens.At(x, y) == _monitor) Native.SetCursorPos(x, y);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -102,29 +116,42 @@ internal sealed class ScreenWindow : Window
         Ink.SetScale(VisualTreeHelper.GetDpi(this).DpiScaleX);
     }
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    protected override void OnMouseDown(MouseButtonEventArgs e)
     {
+        if (_button is not null && IsMouseCaptured || e.ChangedButton is not (MouseButton.Left or MouseButton.Right)) return;
+        _button = e.ChangedButton;
         CaptureMouse(); // keeps the mark going when it crosses to another monitor
-        Pressed?.Invoke(Position(e));
+        (e.ChangedButton == MouseButton.Left ? Pressed : RightPressed)?.Invoke(Position(e));
         e.Handled = true;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        Moved?.Invoke(Position(e));
+        if (_ended is null) Moved?.Invoke(Position(e));
     }
 
     protected override void OnMouseLeave(MouseEventArgs e) => MouseGone?.Invoke();
     protected override void OnMouseWheel(MouseWheelEventArgs e) => Wheel?.Invoke(Math.Sign(e.Delta));
 
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    /// <summary>
+    /// The mark ends where its own button came up, but is only reported once both are up. The session may stop drawing
+    /// at that moment, and the app underneath would get the release of a button it never saw go down.
+    /// </summary>
+    protected override void OnMouseUp(MouseButtonEventArgs e)
     {
-        if (!IsMouseCaptured) return;
-        Released?.Invoke(Position(e));
+        if (_button is not { } button) return;
+        if (e.ChangedButton == button) _ended ??= Position(e);
+        if (_ended is not { } end || e.LeftButton == MouseButtonState.Pressed || e.RightButton == MouseButtonState.Pressed) return;
+        (_button, _ended) = (null, null);
+        Released?.Invoke(end);
         ReleaseMouseCapture();
     }
 
-    protected override void OnLostMouseCapture(MouseEventArgs e) => Interrupted?.Invoke();
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        (_button, _ended) = (null, null);
+        Interrupted?.Invoke();
+    }
 
     private InkPoint Position(MouseEventArgs e) => Ink.ToScreen(e.GetPosition(Ink));
 }

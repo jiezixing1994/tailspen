@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Tailspen.Core;
@@ -20,7 +21,7 @@ internal sealed class Toolbar : FloatingWindow
 
     /// <summary>A bar dragged with the mouse this close to an edge snaps to it.</summary>
     private const double SnapDistance = 60;
-    private static readonly TimeSpan TuckAfter = TimeSpan.FromSeconds(0.9), FirstLook = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan TuckAfter = TimeSpan.FromSeconds(0.9), FirstLook = TimeSpan.FromSeconds(6), CloseOptionsAfter = TimeSpan.FromSeconds(4);
 
     /// <summary>How much of the screen edge, around the line, opens a tucked toolbar.</summary>
     private const double RevealLength = 320;
@@ -40,7 +41,8 @@ internal sealed class Toolbar : FloatingWindow
     private readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private readonly Ellipse _colorDot = new() { Width = 18, Height = 18, StrokeThickness = 1.5, IsHitTestVisible = false };
     private OptionsPanel? _options;
-    private TimeSpan _keepOpenUntil;
+    private TimeSpan _keepOpenUntil, _mouseLeft;
+    private int _waiting; // how many looks in a row found the mouse at the edge
     private (int X, int Y)? _dragFrom;
     private InkPoint _grip;             // from the middle of the bar to where the mouse holds it
     private InkPoint? _dragCenter;
@@ -83,6 +85,13 @@ internal sealed class Toolbar : FloatingWindow
         _app.Refreshed += Refresh;
         _app.ScreensReset += Place;
         _app.RaiseToolbar = Raise;
+        _app.MouseIsOnToolbar = () => IsVisible && !IsTucked && MouseIsNear(0);
+        _app.CloseOptions = () =>
+        {
+            if (_options is null) return false;
+            ToggleOptions();
+            return true;
+        };
         _keepOpenUntil = _app.Now + FirstLook;
         Refresh();
     }
@@ -123,12 +132,14 @@ internal sealed class Toolbar : FloatingWindow
         Gap(8);
         Button(Icons.Clear, "Clear", Command.Clear, () => s.Clear(_app.Now), () => false, enabled: () => s.Document.Strokes.Count > 0);
         Gap();
-        Button(Icons.Freeze, "Freeze the screen", Command.Freeze, () => _app.Run(Command.Freeze), () => s.HasFrozenScreen);
+        Button(Icons.Freeze, "Freeze the screen. Right-click for the last drawing", Command.Freeze, () => _app.Run(Command.Freeze), () => s.HasFrozenScreen,
+            right: () => _app.Run(Command.LastFrozen));
         Button(Icons.Board, "Whiteboard. Right-click for the blackboard", Command.Whiteboard, () => _app.Run(Command.Whiteboard), () => s.Surface == Surface.Board,
             right: () => _app.Run(Command.Blackboard));
         Button(Icons.Camera, "Screenshot", Command.Screenshot, () => _app.Run(Command.Screenshot), () => false);
         Button(Icons.Record, "Record a lesson", Command.Record, _app.Lessons.Toggle, () => _app.Lessons.IsVisible);
         Gap();
+        Button(Icons.Keys, "Keys", Command.Help, _app.Keys.Toggle, () => _app.Keys.IsVisible);
         Button(Icons.Settings, "Settings", null, _openSettings, () => false);
     }
 
@@ -160,7 +171,7 @@ internal sealed class Toolbar : FloatingWindow
             Width = Tile, Height = Tile, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = content,
             Cursor = Cursors.Hand, RenderTransform = new ScaleTransform(1, 1),
         };
-        ToolTipService.SetInitialShowDelay(face, 700);
+        ToolTipService.SetInitialShowDelay(face, 450);
         face.ToolTipOpening += (_, _) => face.ToolTip = key is { } k ? $"{name}  ({_app.Settings.Keys[k].Name()})" : name;
         face.ToolTip = name;
         face.MouseEnter += (_, _) => Refresh();
@@ -297,19 +308,25 @@ internal sealed class Toolbar : FloatingWindow
     private void ToggleOptions()
     {
         _options = _options is null ? new OptionsPanel(_app) : null;
+        _mouseLeft = _app.Now;
         ShowOptions();
         Refresh();
     }
 
     // --- Tucking away
 
+    private bool _posed; // for pictures: nothing closes by itself
     private bool AtEdge => _app.Settings.Dock is not null;
     private bool IsTucked => _line.Visibility == Visibility.Visible;
 
     private void Untuck()
     {
         _line.Visibility = Visibility.Collapsed;
-        _open.Visibility = Visibility.Visible;
+        if (_open.Visibility != Visibility.Visible)
+        {
+            _open.Visibility = Visibility.Visible;
+            _open.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
+        }
         Raise();
         _keepOpenUntil = _app.Now + TimeSpan.FromTicks(Math.Max(TuckAfter.Ticks, (_keepOpenUntil - _app.Now).Ticks));
     }
@@ -336,17 +353,51 @@ internal sealed class Toolbar : FloatingWindow
             DockEdge.Left => (p.X, p.Y - ActualHeight / 2),
             _ => (ActualWidth - p.X, p.Y - ActualHeight / 2),
         };
+        // Dragging a window or the video's time bar up here is not a wish for tools, and neither is a mark that ends here.
+        if (IsPressed(Native.VK_LBUTTON) || IsPressed(Native.VK_RBUTTON))
+        {
+            _waiting = 0;
+            return;
+        }
         // Beside a taskbar or another monitor nothing stops the mouse, so the whole line has to react.
         bool wall = Screens.Free(m) == new Area(m.X, m.Y, m.Width, m.Height) && !Screens.HasNeighbor(m, shape.Back);
         double reach = wall ? 3 : 9;
-        if (depth >= 0 && depth <= reach && Math.Abs(along) < RevealLength / 2) Untuck();
+        bool drawing = _app.Session.IsDrawing;
+        // While drawing nothing else up here wants the mouse, so the whole bar opens it, after a short rest.
+        double length = drawing ? Math.Max(RevealLength, shape.Back.IsUpright() ? _bar.ActualHeight : _bar.ActualWidth) : RevealLength;
+        bool there = depth >= 0 && depth <= reach && Math.Abs(along) < length / 2;
+        _waiting = there ? _waiting + 1 : 0;
+        if (_waiting >= (drawing ? 2 : 1)) Untuck();
+    }
+
+    private static bool IsPressed(int button) => (Native.GetAsyncKeyState(button) & 0x8000) != 0;
+
+    /// <param name="room">How far around the window still counts.</param>
+    private bool MouseIsNear(double room)
+    {
+        (int x, int y) = Screens.Mouse;
+        Point p = PointFromScreen(new Point(x, y));
+        return p.X >= -room && p.X <= ActualWidth + room && p.Y >= -room && p.Y <= ActualHeight + room;
+    }
+
+    /// <summary>Opens it even in Ghost Mode, for someone who looks for it.</summary>
+    public void Summon()
+    {
+        if (_app.Settings.GhostMode)
+        {
+            _app.Settings.GhostMode = false;
+            _app.ApplySettings();
+        }
+        _keepOpenUntil = _app.Now + FirstLook;
+        if (IsTucked) Untuck();
+        Raise();
     }
 
     private void TuckIfIdle()
     {
-        (int x, int y) = Screens.Mouse;
-        Point p = PointFromScreen(new Point(x, y));
-        bool over = p.X >= -20 && p.X <= ActualWidth + 20 && p.Y >= -20 && p.Y <= ActualHeight + 20;
+        bool over = MouseIsNear(20);
+        if (over || IsPressed(Native.VK_LBUTTON)) _mouseLeft = _app.Now; // a slider may be held from outside
+        else if (!_posed && _options is not null && _app.Now - _mouseLeft > CloseOptionsAfter) ToggleOptions();
         if (over || _options is not null || !AtEdge || !_app.Settings.TuckToolbar || _dragFrom is not null)
         {
             _keepOpenUntil = TimeSpan.FromTicks(Math.Max(_keepOpenUntil.Ticks, (_app.Now + TuckAfter).Ticks));
@@ -449,6 +500,7 @@ internal sealed class Toolbar : FloatingWindow
     {
         Untuck();
         _keepOpenUntil = _app.Now + TimeSpan.FromMinutes(5);
+        _posed = true;
         if (options != _options is not null) ToggleOptions();
     }
 }

@@ -48,7 +48,7 @@ internal sealed class SelfCheck
         app.UseSettings(new Settings
         {
             GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false, Videos = false,
-            Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files,
+            Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files, KeysShown = true,
             RecordMicrophone = "", LessonFolder = files, // the check never listens, except for the pictures
         }, temporary: true);
         var check = new SelfCheck(app, toolbar, pictures) { _files = files };
@@ -105,10 +105,17 @@ internal sealed class SelfCheck
         Check("ink fades by itself", Strokes() == 0 && IsWhite(0.5, 0.2), Describe(0.5, 0.2));
 
         // Tap to keep drawing on
+        nint arrow = Pointer();
         Press(DrawScan);
         Check("tapping turns drawing on", Soon(() => _app.Session.Mode == InputMode.Latched), Ui(() => $"mode {_app.Session.Mode}"));
+        Check("the pointer shows it without moving the mouse", Soon(() => Pointer() != arrow));
+        nint pen = Pointer();
+        Press(0x1F); // the next color
+        Check("the pointer shows the color", Soon(() => Pointer() != pen && Pointer() != arrow));
+        Press(0x1E);
         Press(EscScan);
         Check("Esc turns drawing off", Soon(() => !_app.Session.IsDrawing));
+        Check("the pointer is the usual one again", Soon(() => Pointer() == arrow));
 
         // Freeze
         Hold(() => Drag(0.1, 0.4, 0.9, 0.4));
@@ -127,11 +134,39 @@ internal sealed class SelfCheck
         Press(EscScan);
         Settle();
         Check("Esc returns to the live screen", !Ui(() => _app.Session.IsDrawing) && !IsWhite(0.5, 0.7) && !IsInk(0.5, 0.6), Describe(0.5, 0.7));
+        PressAlt(DrawScan);
+        Check("the last frozen drawing comes back", Soon(() => _app.FrozenVisible) && Strokes() == 1 && IsWhite(0.5, 0.7) && IsInk(0.5, 0.6), Describe(0.5, 0.6));
+        PressWithControl(0x2C);
+        Check("Ctrl + Z undoes, also there", Strokes() == 0);
+        PressWithControl(0x15);
+        Check("Ctrl + Y brings it back", Strokes() == 1);
+        DragTo(X(0.5), Y(0.55), X(0.5), Y(0.65), Native.MOUSEEVENTF_RIGHTDOWN, Native.MOUSEEVENTF_RIGHTUP);
+        Settle();
+        Check("the right button erases", Strokes() == 0 && IsWhite(0.5, 0.6), Describe(0.5, 0.6));
+        PressAlt(DrawScan);
+        Check("the same key leaves it", Soon(() => _app.Session.Surface == Surface.Live));
+        clicks = Clicks;
         PressFreezeAndWait(true);
         PressFreezeAndWait(false);
         Check("the freeze key also unfreezes", Ui(() => _app.Session.Surface) == Surface.Live);
         MakeTargetBlue(false);
         Settle();
+
+        // Two buttons at once: the app underneath must not hear of either
+        Key(DrawScan);
+        Thread.Sleep(120);
+        MoveTo(X(0.2), Y(0.3));
+        Mouse(Native.MOUSEEVENTF_LEFTDOWN);
+        MoveTo(X(0.5), Y(0.3));
+        Mouse(Native.MOUSEEVENTF_RIGHTDOWN);
+        Key(DrawScan, up: true);
+        Thread.Sleep(60);
+        Mouse(Native.MOUSEEVENTF_LEFTUP);
+        Settle();
+        Check("drawing goes on until both buttons are up", Ui(() => _app.Session.IsDrawing));
+        Mouse(Native.MOUSEEVENTF_RIGHTUP);
+        Check("then it ends", Soon(() => !_app.Session.IsDrawing && _app.Session.ActiveStroke is null) && Strokes() == 1 && Clicks == clicks);
+        Thread.Sleep(3300);
 
         // Every monitor
         foreach (Int32Rect m in Ui(Screens.All))
@@ -415,9 +450,16 @@ internal sealed class SelfCheck
         }
         Ui(() => { _toolbar.Pose(options: false); _app.Settings.Dock = DockEdge.Top; _app.ApplySettings(); return 0; });
         SettingsWindow window = Ui(() => { var w = new SettingsWindow(_app); w.Show(); return w; });
+        foreach (int page in Enumerable.Range(0, 6))
+        {
+            Ui(() => { window.ShowPage(page); return 0; });
+            Settle();
+            Save($"settings-{page + 1}", m);
+        }
+        Ui(() => { _app.Keys.Open(welcome: true); return 0; });
         Settle();
-        Save("settings", m);
-        Ui(() => { window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
+        Save("keys", m);
+        Ui(() => { _app.Keys.Hide(); window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
         Settle();
     }
 
@@ -524,6 +566,21 @@ internal sealed class SelfCheck
             (int)(((x - left) + 0.5) * 65536 / width), (int)(((y - top) + 0.5) * 65536 / height));
     }
 
+    /// <summary>What the pointer looks like, as Windows names it.</summary>
+    private static nint Pointer()
+    {
+        var info = new Native.CURSORINFO { Size = Marshal.SizeOf<Native.CURSORINFO>() };
+        return Native.GetCursorInfo(ref info) ? info.Cursor : 0;
+    }
+
+    private static void PressWithControl(ushort scan)
+    {
+        Key(CtrlScan);
+        Press(scan);
+        Key(CtrlScan, up: true);
+        Settle();
+    }
+
     private static void PressWith(ushort scan, bool shift)
     {
         if (shift) Key(ShiftScan);
@@ -578,17 +635,17 @@ internal sealed class SelfCheck
 
     private void Drag(double x1, double y1, double x2, double y2) => DragTo(X(x1), Y(y1), X(x2), Y(y2));
 
-    private static void DragTo(int x1, int y1, int x2, int y2)
+    private static void DragTo(int x1, int y1, int x2, int y2, uint down = Native.MOUSEEVENTF_LEFTDOWN, uint up = Native.MOUSEEVENTF_LEFTUP)
     {
         MoveTo(x1, y1);
         Thread.Sleep(40);
-        Mouse(Native.MOUSEEVENTF_LEFTDOWN);
+        Mouse(down);
         for (int i = 1; i <= 12; i++)
         {
             MoveTo(x1 + (x2 - x1) * i / 12, y1 + (y2 - y1) * i / 12);
             Thread.Sleep(8);
         }
-        Mouse(Native.MOUSEEVENTF_LEFTUP);
+        Mouse(up);
         Thread.Sleep(40);
     }
 }

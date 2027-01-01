@@ -39,13 +39,13 @@ internal static class Program
         if (args.Length > 1 && args[0] == CheckTarget.Argument) return CheckTarget.Run(int.Parse(args[1]));
 
         using var single = new Mutex(true, @"Local\tailspen", out bool first);
+        bool checking = args.Length > 1 && args[0] == "--self-check";
+        using var summons = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\tailspen-show");
         if (!first)
         {
-            MessageBox.Show("tailspen is already running. Look for its icon near the clock.", "tailspen");
+            if (!checking) summons.Set(); // the one that runs shows its toolbar
             return 2;
         }
-
-        bool checking = args.Length > 1 && args[0] == "--self-check";
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Theme.Load(app);
 
@@ -62,7 +62,10 @@ internal static class Program
         void Tell(string message) => tray.ShowBalloonTip(8000, "tailspen", message, Forms.ToolTipIcon.Info);
         controller.Problem += Tell;
 
-        string draw = settings.Keys[Command.Draw].Name(), freeze = settings.Keys[Command.Freeze].Name();
+        RegisteredWaitHandle listening = ThreadPool.RegisterWaitForSingleObject(summons, (_, _) => app.Dispatcher.BeginInvoke(toolbar.Summon), null, Timeout.Infinite, executeOnlyOnce: false);
+        app.Exit += (_, _) => listening.Unregister(null);
+        tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) toolbar.Summon(); };
+
         app.Startup += async (_, _) =>
         {
             Watchdog.Start(app.Dispatcher);
@@ -76,8 +79,13 @@ internal static class Program
             else if (damaged is not null) Tell("Your settings could not be read, so tailspen started fresh. The old file is kept beside the new one.");
             else if (controller.ConflictingKeys.Count > 0)
                 Tell("Another app already uses: " + string.Join(", ", controller.ConflictingKeys.Select(c => settings.Keys[c].Name())) + ". You can change keys in Settings.");
-            else Tell($"Hold {draw} to draw. Press {freeze} to freeze the screen.");
             if (checking) return;
+            if (!settings.KeysShown)
+            {
+                controller.Keys.Open(welcome: true);
+                settings.KeysShown = true;
+                controller.ApplySettings();
+            }
             var found = await Task.Run(() => new[] { settings.LessonFolder, settings.LastLessonFolder }.OfType<string>().Distinct().Select(f => LessonFiles.Rescue(f, Log.Write)).ToList());
             List<string> rescued = [.. found.SelectMany(f => f.Saved)], broken = [.. found.SelectMany(f => f.Damaged)];
             if (broken.Count > 0) Tell($"A recorded lesson that was cut off is damaged and may not play. It was kept: {Path.GetFileName(broken[0])}{(broken.Count > 1 ? $" and {broken.Count - 1} more" : "")}");
@@ -88,6 +96,7 @@ internal static class Program
         menu.Items.Add("Freeze or unfreeze", null, (_, _) => controller.Run(Command.Freeze));
         menu.Items.Add("Record a lesson", null, (_, _) => controller.Lessons.Toggle());
         menu.Items.Add("Show or hide the toolbar", null, (_, _) => controller.Run(Command.GhostMode));
+        menu.Items.Add("Keys", null, (_, _) => controller.Keys.Open(welcome: false));
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         menu.Items.Add("Run self-check...", null, async (_, _) => await CheckFromMenu(controller, toolbar));
         menu.Items.Add("Quit", null, (_, _) =>

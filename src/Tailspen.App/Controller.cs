@@ -36,6 +36,9 @@ internal sealed class Controller : IDisposable
     private List<ScreenWindow> _frozen = [];
     private List<ScreenWindow> _board = [];
     private BoardColor? _boardShown;
+    private Still? _still;
+    private InkDocument? _frozenInk; // what the frozen windows show
+    private bool _wasLatched;
     private TextEditor? _editor;
     private RegionPicker? _picker;
     private bool _drawingKeysOn;
@@ -46,6 +49,10 @@ internal sealed class Controller : IDisposable
     private bool _drawingLive;
     private bool _shooting; // a screenshot is about to be taken
     private int _leaveRequests; // Esc, lock and the like, so a freeze under way can tell it was called off
+
+    /// <summary>The pictures that belong to the last frozen drawing, so it can be brought back.</summary>
+    /// <param name="Saved">The version of its ink that the recap has.</param>
+    private sealed record Still(InkDocument Ink, List<(Int32Rect Monitor, BitmapSource Picture)> Screens, int Saved);
 
     /// <summary>A problem the user should know about.</summary>
     public event Action<string>? Problem;
@@ -78,6 +85,7 @@ internal sealed class Controller : IDisposable
         Replay.Problem += text => Problem?.Invoke(text);
         _replayTick.Tick += (_, _) => FollowReplay();
         Lessons = new RecorderCard(this);
+        Keys = new KeysCard(this);
 
         OpenLiveWindows();
         RegisterKeys();
@@ -92,6 +100,7 @@ internal sealed class Controller : IDisposable
     public InkSession Session { get; } = new();
     public ReplayLink Replay { get; }
     public RecorderCard Lessons { get; }
+    public KeysCard Keys { get; }
     public ToolBox Tools { get; private set; }
     public Settings Settings => Tools.Settings;
     public List<Command> ConflictingKeys { get; } = [];
@@ -110,6 +119,14 @@ internal sealed class Controller : IDisposable
     /// <summary>Set by the toolbar, so it can stay above windows that open later.</summary>
     public Action RaiseToolbar { get; set; } = () => { };
 
+    /// <summary>Set by the toolbar: the mouse is on it, where the change can be seen and a note would only cover it.</summary>
+    public Func<bool> MouseIsOnToolbar { get; set; } = () => false;
+
+    /// <summary>Set by the toolbar: closes its options. False if they were not open.</summary>
+    public Func<bool> CloseOptions { get; set; } = () => false;
+
+    public string NameOfKey(Command command) => Settings.Keys[command].Name();
+
     // --- Commands
 
     public async void Run(Command command)
@@ -127,12 +144,14 @@ internal sealed class Controller : IDisposable
         switch (command)
         {
             case Command.Freeze: await ToggleFreezeAsync(); break;
+            case Command.LastFrozen: await RecallAsync(); break;
+            case Command.Help: Keys.Toggle(); break;
             case Command.GhostMode:
                 Settings.GhostMode = !Settings.GhostMode;
                 ApplySettings();
                 Tell(Settings.GhostMode ? "Ghost Mode: toolbar hidden" : "Toolbar shown");
                 break;
-            case Command.Leave: StopDrawing(); break;
+            case Command.Leave: OnEscape(); break;
             case Command.Pen: Tools.Select(Tool.Pen); break;
             case Command.Highlighter: Tools.Select(Tool.Highlighter); break;
             case Command.Area: Tools.Select(Tool.Area); break;
@@ -225,7 +244,16 @@ internal sealed class Controller : IDisposable
     {
         _leaveRequests++;
         _editor?.Finish(keep: true);
+        bool wasLive = Session.Surface == Surface.Live && Session.IsDrawing;
         Session.Escape(Now);
+        if (wasLive && !Session.IsDrawing) Tell("Drawing off");
+    }
+
+    /// <summary>Esc first closes what lies over the drawing, so that one press too many does not end a frozen screen.</summary>
+    private void OnEscape()
+    {
+        if (Keys.IsVisible) Keys.Hide();
+        else if (!CloseOptions()) StopDrawing();
     }
 
     /// <summary>All the way back, for windows such as Settings that a frozen screen or board would cover.</summary>
@@ -240,6 +268,7 @@ internal sealed class Controller : IDisposable
     {
         _editor?.Finish(keep: true); // the text belongs to the screen it was typed on
         Session.ToggleBoard(color, Now);
+        if (Session.Surface == Surface.Board) Tell($"{(color == BoardColor.White ? "Whiteboard" : "Blackboard")}. {NameOfKey(Command.Leave)} goes back");
     }
 
     /// <summary>A tool picked on the toolbar: also turns drawing on, because that is what the click was for.</summary>
@@ -254,10 +283,11 @@ internal sealed class Controller : IDisposable
         _editor?.Finish(keep: true);
         Session.Style = Tools.Style;
         HideRings();
+        ShowPointer();
         // The mouse may stand still while the wheel changes the size. Not when it is on the toolbar.
         (int x, int y) = Screens.Mouse;
         if (InUse.FirstOrDefault(w => w.IsMouseOver) is { } under) ShowCursor(under, new(x, y));
-        Tell(what);
+        if (!MouseIsOnToolbar()) Tell(what);
         SaveSoon();
         Refreshed?.Invoke();
     }
@@ -278,6 +308,7 @@ internal sealed class Controller : IDisposable
         _halo.Set(Settings.Halo ? Settings.HaloColor : null);
         Replay.ApplySettings(Now);
         _replayTick.IsEnabled = Settings.LeagueReplays || Settings.Videos || Replay.IsConnected;
+        ShowPointer();
         SaveSoon();
         Refreshed?.Invoke();
     }
@@ -368,9 +399,23 @@ internal sealed class Controller : IDisposable
         KeyChoice key = Settings.Keys[command];
         return command == Command.Draw
             ? _hotkeys.AddHold(command, key,
-                () => { if (_picker is null && _editor is null) Session.DrawKeyDown(Now); },
-                () => Session.DrawKeyUp(Now))
+                () =>
+                {
+                    if (_picker is not null || _editor is not null) return;
+                    _wasLatched = Session.Mode == InputMode.Latched;
+                    Session.DrawKeyDown(Now);
+                },
+                OnDrawKeyUp)
             : _hotkeys.Add(command, key, () => Run(command));
+    }
+
+    /// <summary>Says when drawing stays on, and when that ends. Holding the key needs no words.</summary>
+    private void OnDrawKeyUp()
+    {
+        Session.DrawKeyUp(Now);
+        if (Session.Surface != Surface.Live) return;
+        if (!_wasLatched && Session.Mode == InputMode.Latched) Tell($"Drawing: {Tools.Tool.Name()}");
+        else if (_wasLatched && Session.Mode == InputMode.Pointer) Tell("Drawing off");
     }
 
     private bool WantDrawingKeys => !_keysSuspended && (_picker is not null || Session.IsDrawing && Session.TypingAt is null && !MouseIsBesideBoard);
@@ -400,6 +445,14 @@ internal sealed class Controller : IDisposable
             if (Settings.IsGlobal(command) || Settings.IsForReplay(command)) continue;
             if (!on) _hotkeys.Remove(command);
             else if (Add(command) && command == Command.Leave) canLeave = true;
+        }
+        _hotkeys.RemoveExtras();
+        if (on)
+        {
+            // What every other program uses. By letter, because that is how people know them.
+            _hotkeys.AddExtra(0, Native.MOD_CONTROL, 'Z', () => Run(Command.Undo));
+            _hotkeys.AddExtra(1, Native.MOD_CONTROL, 'Y', () => Run(Command.Redo));
+            _hotkeys.AddExtra(2, Native.MOD_CONTROL | Native.MOD_SHIFT, 'Z', () => Run(Command.Redo));
         }
         if (on && !canLeave && Session.Surface != Surface.Live && Settings.GhostMode)
         {
@@ -437,18 +490,7 @@ internal sealed class Controller : IDisposable
                 // The user or Windows may have changed the plan during those frames.
                 if (asked != _leaveRequests || Session.Surface != Surface.Live || _picker is not null || Session.TypingAt is not null) return;
             }
-            List<ScreenWindow> windows = [.. CaptureScreens(withInk: false).Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
-            _frozen = windows;
-            foreach (ScreenWindow w in windows) w.ShowCloaked(true);
-            Session.Freeze(Now);
-            if (Settings.PauseVideoOnFreeze && !Replay.PauseForFreeze()) _media.Pause();
-            await FramesAsync(2);
-
-            if (_frozen != windows || !Session.HasFrozenScreen) return; // Esc came first
-            foreach (ScreenWindow w in windows) w.SetCloaked(false);
-            FrozenVisible = true;
-            RaiseFloating();
-            Sync();
+            if (await ShowStillAsync(CaptureScreens(withInk: false), () => Session.Freeze(Now))) Tell($"Frozen. {NameOfKey(Command.Freeze)} goes back");
         }
         catch (Exception e)
         {
@@ -460,6 +502,57 @@ internal sealed class Controller : IDisposable
         {
             IsCapturing = false;
             Sync(); // brings the live ink back if there was no freeze
+        }
+    }
+
+    /// <returns>False if the user left before it was on screen.</returns>
+    private async Task<bool> ShowStillAsync(IEnumerable<(Int32Rect Monitor, BitmapSource Picture)> screens, Action enter)
+    {
+        List<ScreenWindow> windows = [.. screens.Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
+        _frozen = windows;
+        foreach (ScreenWindow w in windows) w.ShowCloaked(true);
+        ShowPointer();
+        enter();
+        if (Settings.PauseVideoOnFreeze && !Replay.PauseForFreeze()) _media.Pause();
+        await FramesAsync(2);
+
+        if (_frozen != windows || !Session.HasFrozenScreen) return false; // Esc came first
+        foreach (ScreenWindow w in windows) w.SetCloaked(false);
+        FrozenVisible = true;
+        RaiseFloating();
+        Sync();
+        return true;
+    }
+
+    /// <summary>Brings back the frozen screen that was left last, with its marks. Again to return.</summary>
+    private async Task RecallAsync()
+    {
+        if (IsCapturing) return;
+        _editor?.Finish(keep: true);
+        if (Session.Surface == Surface.Frozen && Session.IsRecalled) Session.Escape(Now);
+        else if (Session.Surface != Surface.Live) Tell("Go back to the live screen first");
+        else if (_still is null) Tell(Session.LiveInk.IsReplay ? $"Drawings here stay with their moment. {NameOfKey(Command.PreviousDrawing)} goes back to them" : "There is no frozen drawing yet");
+        else if (!_still.Screens.Select(s => s.Monitor).ToHashSet().SetEquals(Screens.All())) Tell("The drawing needs the monitors it was made on");
+        else
+        {
+            IsCapturing = true;
+            try
+            {
+                Replay.LookAgain(Now, pressed: false);
+                HideRings();
+                if (await ShowStillAsync(_still.Screens, () => Session.Recall(Now))) Tell($"Your last frozen drawing. {NameOfKey(Command.LastFrozen)} goes back");
+            }
+            catch (Exception e)
+            {
+                Log.Write("Bringing the drawing back failed: " + e);
+                Session.EnvironmentChanged(Now);
+                Problem?.Invoke("The last frozen drawing could not be shown.");
+            }
+            finally
+            {
+                IsCapturing = false;
+                Sync();
+            }
         }
     }
 
@@ -580,7 +673,7 @@ internal sealed class Controller : IDisposable
     {
         if (!Session.HasFrozenScreen && _frozen.Count > 0)
         {
-            SaveRecap(_frozen);
+            KeepStill();
             foreach (ScreenWindow w in _frozen) w.Close();
             _frozen = [];
             FrozenVisible = false;
@@ -600,6 +693,7 @@ internal sealed class Controller : IDisposable
         if (blank) foreach (ScreenWindow w in _live) w.Ink.Sync([], null);
         else Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
         Show(_frozen, Session.FrozenInk);
+        if (Session.HasFrozenScreen) _frozenInk = Session.FrozenInk;
         Show(_board, Session.BoardInk);
 
         SetDrawingKeys(WantDrawingKeys);
@@ -617,6 +711,21 @@ internal sealed class Controller : IDisposable
                 w.Ink.UpdateFading(ink, Now);
             }
         }
+    }
+
+    /// <summary>A frozen screen was left. Its marks go to the recap, and the whole of it stays at hand if it was not on a replay.</summary>
+    private void KeepStill()
+    {
+        if (Session.LastFrozen is not { } last || last != _frozenInk)
+        {
+            SaveRecap(_frozen);
+            if (Session.LastFrozen is null) _still = null; // it came back and was cleared
+            return;
+        }
+        bool isNew = _still?.Ink != last;
+        if (isNew || _still?.Saved != last.Version) SaveRecap(_frozen); // not twice if it came back and nothing changed
+        _still = new(last, [.. _frozen.Select(w => (w.Monitor, w.Picture!))], last.Version);
+        if (isNew) Tell($"{NameOfKey(Command.LastFrozen)} brings the drawing back");
     }
 
     /// <summary>The windows that take the mouse right now.</summary>
@@ -640,6 +749,7 @@ internal sealed class Controller : IDisposable
             IEnumerable<Int32Rect> monitors = Settings.BoardOnAllMonitors ? Screens.All() : [Screens.At(x, y)];
             _board = [.. monitors.Select(m => Listen(ScreenWindow.Board(m, color)))];
             foreach (ScreenWindow w in _board) w.ShowCloaked(false);
+            ShowPointer();
             RaiseFloating();
         }
         foreach (ScreenWindow w in old) w.Close();
@@ -663,6 +773,7 @@ internal sealed class Controller : IDisposable
     {
         _halo.Raise();
         RaiseToolbar();
+        Keys.Raise();
         Lessons.Raise();
     }
 
@@ -671,6 +782,7 @@ internal sealed class Controller : IDisposable
         foreach (ScreenWindow w in _live) w.Close();
         _live = [.. Screens.All().Select(m => Listen(ScreenWindow.Live(m)))];
         foreach (ScreenWindow w in _live) w.ShowCloaked(false);
+        ShowPointer();
         RaiseFloating();
     }
 
@@ -680,16 +792,16 @@ internal sealed class Controller : IDisposable
     {
         w.Pressed += p =>
         {
-            if (_editor is { } editor)
-            {
-                editor.Finish(keep: true); // a click beside the text finishes it and does nothing else
-                return;
-            }
-            Tools.EndFadeTime();
-            // The user may have switched programs a moment ago, and the mark has to go to the right one.
-            Replay.LookAgain(Now, pressed: true);
+            if (!BeginMark(w)) return;
             w.Ink.ShowRing(null, 0);
             Session.PointerDown(p, Now, GroundAt(p, w));
+        };
+        w.RightPressed += p =>
+        {
+            if (!BeginMark(w)) return;
+            Session.PointerDown(p, Now, eraser: Settings.For(Tool.Eraser).Size);
+            ShowPointer();
+            ShowCursor(w, p);
         };
         w.Moved += p =>
         {
@@ -703,15 +815,50 @@ internal sealed class Controller : IDisposable
         w.Released += p =>
         {
             Session.PointerMove(p, Now, (Native.GetAsyncKeyState(Native.VK_SHIFT) & 0x8000) != 0);
-            Session.PointerUp(Now);
+            EndMark();
+            ShowCursor(w, p);
         };
-        w.Interrupted += () => Session.PointerUp(Now);
+        w.Interrupted += EndMark;
         w.Wheel += notches =>
         {
             Session.MouseUsed();
-            Tools.Wheel(notches, Now);
+            if (!Session.IsErasing) Tools.Wheel(notches, Now);
         };
         return w;
+
+        void EndMark()
+        {
+            bool erased = Session.IsErasing;
+            Session.PointerUp(Now);
+            if (!erased) return;
+            HideRings();
+            ShowPointer();
+        }
+    }
+
+    /// <returns>False if the press only finished a text.</returns>
+    private bool BeginMark(ScreenWindow w)
+    {
+        if (_editor is { } editor)
+        {
+            editor.Finish(keep: true); // a click beside the text finishes it and does nothing else
+            return false;
+        }
+        _hint.Clear();
+        CloseOptions();
+        Keys.MakeRoom();
+        Tools.EndFadeTime();
+        // The user may have switched programs a moment ago, and the mark has to go to the right one.
+        Replay.LookAgain(Now, pressed: true);
+        return true;
+    }
+
+    /// <summary>Gives every sheet the pointer of the tool in use.</summary>
+    private void ShowPointer()
+    {
+        System.Windows.Input.Cursor pointer = InkCursor.For(Session.IsErasing ? Tool.Eraser : Tools.Tool, Settings.Color, Tools.Current.Size);
+        foreach (ScreenWindow w in _live.Concat(_frozen).Concat(_board))
+            if (w.Cursor != pointer) w.Cursor = pointer;
     }
 
     /// <summary>The camera a zone drawn here has to match.</summary>
@@ -722,7 +869,8 @@ internal sealed class Controller : IDisposable
     private void ShowCursor(ScreenWindow w, InkPoint p)
     {
         if (!Session.IsDrawing || _shooting) return;
-        if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
+        if (Session.IsErasing) w.Ink.ShowRing(p, Settings.For(Tool.Eraser).Size);
+        else if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
         else if (Tools.Tool.IsOnGround() && Session.ActiveStroke is null)
             w.Ink.ShowZone(GroundZone.Outline(GroundAt(p, w), Tools.Tool, p, p, Tools.Current.Size));
     }

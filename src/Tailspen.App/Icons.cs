@@ -69,6 +69,9 @@ internal static class Icons
     public static readonly Geometry Next = Build([new("M6.6 5.6v12.8L15.4 12z", 2), new("M18.6 5.4v13.2", 2.8, false)]);
     public static readonly Geometry Clear = Build(
         [new("M16 22l-1-4M8 22l1-4M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z", 1.9, false)]);
+    public static readonly Geometry Keys = Build(
+        [new("M4.6 5.6h14.8A2.2 2.2 0 0 1 21.6 7.8v8.4a2.2 2.2 0 0 1-2.2 2.2H4.6a2.2 2.2 0 0 1-2.2-2.2V7.800A2.200 2.200 0 0 1 4.600 5.600z")],
+        [new("M6.4 9.500h.01M10.100 9.500h.01M13.800 9.500h.01M17.500 9.500h.01", 2.200, false), new("M8 14.400h8", 2.200, false)]);
     public static readonly Geometry Settings = Build(
         [new("M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915", 1.9, false), new(Circle(12, 12, 3), 1.9, false)]);
 

@@ -38,6 +38,7 @@ public sealed class InkSession
     private bool _frozenUnderBoard;
     private TimeSpan _typingFrom;  // the replay time at which the text was begun
     private InkDocument _frozenInk = new(fades: false);
+    private double _eraserSize;
     private readonly InkDocument _ordinaryInk = new(fades: true);
 
     public InkSession() => LiveInk = _ordinaryInk;
@@ -64,7 +65,14 @@ public sealed class InkSession
     public InkDocument LiveInk { get; private set; }
 
     /// <summary>A replay's marks belong to the moment that is frozen, so they need no document of their own.</summary>
-    public InkDocument FrozenInk => LiveInk.IsReplay ? LiveInk : _frozenInk;
+    public InkDocument FrozenInk => LiveInk.IsReplay && !IsRecalled ? LiveInk : _frozenInk;
+
+    /// <summary>The ink of the last frozen screen that was left with marks on it, or null. Never a replay's: those are kept with their moment.</summary>
+    public InkDocument? LastFrozen { get; private set; }
+
+    /// <summary>The frozen screen is <see cref="LastFrozen"/>, brought back. Live ink waits beneath it, as it does beneath a board.</summary>
+    public bool IsRecalled { get; private set; }
+
     public InkDocument BoardInk => _boards[Board];
     public InkDocument Document => Surface switch { Surface.Live => LiveInk, Surface.Frozen => FrozenInk, _ => BoardInk };
 
@@ -141,6 +149,21 @@ public sealed class InkSession
         Changed?.Invoke();
     }
 
+    /// <summary>Brings the last frozen screen back, with its undo steps.</summary>
+    /// <returns>False if there is none, or the live screen is not in view.</returns>
+    public bool Recall(TimeSpan now)
+    {
+        if (Surface != Surface.Live || LastFrozen is not { } last) return false;
+        ResetInput(now);
+        LiveInk.Expire(now);
+        LiveInk.Pause();
+        _frozenInk = last;
+        IsRecalled = true;
+        Surface = Surface.Frozen;
+        Changed?.Invoke();
+        return true;
+    }
+
     /// <summary>
     /// Opens a board, switches to the other color, or closes it if it is already open. Each board keeps
     /// its own marks until they are cleared.
@@ -203,15 +226,17 @@ public sealed class InkSession
 
     /// <param name="at">Where the mouse button went down.</param>
     /// <param name="ground">The camera of the picture there, for zones. A board never has a ground.</param>
-    public void PointerDown(InkPoint at, TimeSpan now, GroundView? ground = null)
+    /// <param name="eraser">Erase with this size, whatever the tool is.</param>
+    public void PointerDown(InkPoint at, TimeSpan now, GroundView? ground = null, double? eraser = null)
     {
         if (!IsDrawing || IsBusy) return;
         _mouseUsed = true;
-        switch (Style.Tool)
+        switch (eraser is null ? Style.Tool : Tool.Eraser)
         {
             case Tool.Eraser:
                 IsErasing = true;
-                Document.Erase(at, Style.Size);
+                _eraserSize = eraser ?? Style.Size;
+                Document.Erase(at, _eraserSize);
                 break;
             case Tool.Text:
                 TypingAt = at;
@@ -237,7 +262,7 @@ public sealed class InkSession
     {
         if (IsErasing)
         {
-            if (Document.Erase(at, Style.Size)) Changed?.Invoke();
+            if (Document.Erase(at, _eraserSize)) Changed?.Invoke();
         }
         else ActiveStroke?.Extend(at, now, straight);
     }
@@ -321,8 +346,14 @@ public sealed class InkSession
         }
         else
         {
-            if (Surface == Surface.Board) LiveInk.Resume(now);
-            else _frozenInk = new InkDocument(fades: false);
+            if (Surface == Surface.Board || IsRecalled) LiveInk.Resume(now);
+            if (Surface == Surface.Frozen)
+            {
+                if (_frozenInk.Strokes.Count > 0) LastFrozen = _frozenInk;
+                else if (IsRecalled) LastFrozen = null; // the user cleared it
+                IsRecalled = false;
+                _frozenInk = new InkDocument(fades: false);
+            }
             Surface = Surface.Live;
         }
         _frozenUnderBoard = false;
