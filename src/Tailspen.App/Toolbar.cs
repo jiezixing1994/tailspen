@@ -111,9 +111,9 @@ internal sealed class Toolbar : FloatingWindow
         Gap();
         Button(null, "Color and look", Command.NextColor, ToggleOptions, () => _options is not null);
         Button(Icons.Timer, "Fading ink", Command.FadeOnOff, () => _app.Tools.SetFade(!_app.Settings.Fade), () => _app.Settings.Fade);
-        // Only there while a replay is open.
+        // Only there while a replay or video is open.
         Button(Icons.Previous, "Go to the previous drawing", Command.PreviousDrawing, () => _app.Run(Command.PreviousDrawing), () => false, forReplay: true);
-        Button(Icons.Replay, "Keep drawings with the replay", Command.KeepWithReplay, () => _app.Run(Command.KeepWithReplay), () => _app.Replay.IsKeeping, forReplay: true);
+        Button(Icons.Replay, "Keep drawings with their moment", Command.KeepWithReplay, () => _app.Run(Command.KeepWithReplay), () => _app.Replay.IsKeeping, forReplay: true);
         Button(Icons.Next, "Go to the next drawing", Command.NextDrawing, () => _app.Run(Command.NextDrawing), () => false, forReplay: true);
         Gap();
         Button(Icons.Undo, "Undo", Command.Undo, _app.Undo, () => false);

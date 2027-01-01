@@ -261,7 +261,7 @@ internal sealed class Controller : IDisposable
         Session.Style = Tools.Style;
         _halo.Set(Settings.Halo ? Settings.HaloColor : null);
         Replay.ApplySettings(Now);
-        _replayTick.IsEnabled = Settings.LeagueReplays || Replay.IsConnected;
+        _replayTick.IsEnabled = Settings.LeagueReplays || Settings.Videos || Replay.IsConnected;
         SaveSoon();
         Refreshed?.Invoke();
     }
@@ -322,7 +322,7 @@ internal sealed class Controller : IDisposable
         ConflictingKeys.Clear();
         foreach (Command command in Enum.GetValues<Command>())
         {
-            if (Settings.IsForReplay(command) && !Settings.LeagueReplays) continue;
+            if (Settings.IsForReplay(command) && !Settings.LeagueReplays && !Settings.Videos) continue;
             if (Add(command))
             {
                 // Letters are only taken while drawing, but a conflict should be known now, not mid-lesson.
@@ -410,7 +410,7 @@ internal sealed class Controller : IDisposable
         try
         {
             // Take our ink off the live screen and let that reach the monitor, or it would end up inside the picture.
-            Replay.LookAgain(Now);
+            Replay.LookAgain(Now, pressed: false);
             bool hadInk = Session.LiveInk.Strokes.Count > 0 || Session.ActiveStroke is not null;
             Sync();
             if (hadInk)
@@ -660,7 +660,7 @@ internal sealed class Controller : IDisposable
             }
             Tools.EndFadeTime();
             // The user may have switched programs a moment ago, and the mark has to go to the right one.
-            Replay.LookAgain(Now);
+            Replay.LookAgain(Now, pressed: true);
             Session.PointerDown(p, Now);
         };
         w.Moved += p =>

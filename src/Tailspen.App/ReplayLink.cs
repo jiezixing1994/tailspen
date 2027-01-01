@@ -4,237 +4,292 @@ using Tailspen.Core;
 namespace Tailspen.App;
 
 /// <summary>
-/// Ties the marks to the replay that is open in League: gives the session the replay's marks and time, and
+/// Ties the marks to the replay or video the user is looking at: gives the session its marks and time, and
 /// loads and saves them. Use it on the interface thread.
 /// </summary>
-internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Action<string> tell) : IDisposable
+internal sealed class ReplayLink : IDisposable
 {
     private static readonly TimeSpan LookAfter = TimeSpan.FromMilliseconds(250);
 
     /// <summary>A seek does not always land exactly. This close to the drawing asked for, we are at it.</summary>
     private static readonly TimeSpan AtTarget = TimeSpan.FromSeconds(1.5);
 
-    private readonly ReplayFiles _files = new(Path.Combine(Log.Folder, "replays"));
-    private LeagueReplay? _league;
-    private ReplayDrawings? _drawings; // null while no replay is open
-    private int _connection;
-    private string? _fingerprint;
+    /// <summary>League or the browsers, with the drawings of what is open there. Both stay loaded, so looking from one to the other loses nothing.</summary>
+    private sealed class Source(string name, string folder, Func<Source, TopWindow, bool> isWindow)
+    {
+        public readonly string Name = name;
+        public readonly ReplayFiles Files = new(Path.Combine(Log.Folder, folder));
+        public readonly Func<Source, TopWindow, bool> IsWindow = isWindow;
+        public IClock? Clock;            // null while turned off
+        public ReplayDrawings? Drawings; // null while nothing is open
+        public int Connection;
+        public string? Fingerprint;
+        public TimeSpan? Target;         // the drawing last gone to
+        public string Trouble = "";
+        public (int Version, int Marks, int Drawings) Counted = (-1, 0, 0);
+
+        public ReplayState? State => Clock?.State is { IsConnected: true } s && s.Connection == Connection ? s : null;
+
+        /// <summary>Asked for many times a second, so it only counts again after a change.</summary>
+        public int Count()
+        {
+            InkDocument ink = Drawings!.Ink;
+            if (Counted.Version != ink.Version || Counted.Marks != ink.All.Count) Counted = (ink.Version, ink.All.Count, Moments.Of(ink.All).Count);
+            return Counted.Drawings;
+        }
+    }
+
+    private readonly InkSession _session;
+    private readonly Func<Settings> _settings;
+    private readonly Action<string> _tell;
+    private readonly Source _league, _videos;
+    private readonly Source[] _sources;
+    private Source? _view;      // what the user is looking at
+    private bool _elsewhere;    // the last mark was made beside it
+    private (Source Source, int Connection)? _resume; // we paused this
     private TimeSpan _lookAt;
-    private bool _inView;
-    private bool _resume;              // we paused the replay
-    private TimeSpan? _target;         // the drawing last gone to
-    private string _trouble = "";
-    private (int Version, int Marks, int Drawings) _counted = (-1, 0, 0);
-    private (string, bool, bool) _shown;
+    private (string, string, bool, bool) _shown;
+
+    public ReplayLink(InkSession session, Func<Settings> settings, Action<string> tell)
+    {
+        _session = session;
+        _settings = settings;
+        _tell = tell;
+        _league = new("Replay", "replays", (s, w) => w.Process == s.Clock?.State.ProcessId);
+        _videos = new("Video", "videos", (s, w) => s.Clock is WindowsMedia { Video: { } v } && TopWindows.NameOf(w.Process) == v.App && VideoClock.IsTitleOf(w.Title, v.Name));
+        _sources = [_league, _videos];
+    }
 
     /// <summary>The state shown on the toolbar or in Settings changed.</summary>
     public event Action? Changed;
     public event Action<string>? Problem;
 
-    public bool IsConnected => _drawings is not null;
+    public bool IsConnected => _sources.Any(s => s.Drawings is not null);
 
-    public bool CanDelete => _drawings is { IsLoaded: true };
+    /// <summary>The drawings that can be deleted now: "replay" or "video", or null.</summary>
+    public string? CanDelete => _view?.Drawings is { IsLoaded: true } ? _view.Name.ToLowerInvariant() : null;
 
-    /// <summary>The replay is open and not covered by another program.</summary>
-    public bool IsInView => IsConnected && _inView;
+    /// <summary>A replay or video is open and not covered by another program.</summary>
+    public bool IsInView => _view is not null;
 
-    /// <summary>New marks belong to the replay right now.</summary>
-    public bool IsKeeping => session.LiveInk.IsReplay;
+    /// <summary>New marks belong to the replay or video right now.</summary>
+    public bool IsKeeping => _session.LiveInk.IsReplay;
 
-    public string Status => _drawings is not { } d ? _league?.State.Status ?? "Not connected"
-        : $"Connected. {Count(DrawingsIn(d.Ink))}"
-          + (d.CannotBeSaved ? ". They cannot be saved" : d.Trouble.Length > 0 ? ". The file is busy, trying again" : d.IsLoaded ? "" : ". Recognizing the replay")
-          + (_inView ? "" : ". Another program covers the replay");
+    public string LeagueStatus => StatusOf(_league);
+    public string VideoStatus => StatusOf(_videos);
 
-    /// <summary>Asked for many times a second, so it only counts again after a change.</summary>
-    private int DrawingsIn(InkDocument ink)
-    {
-        if (_counted.Version != ink.Version || _counted.Marks != ink.All.Count) _counted = (ink.Version, ink.All.Count, Moments.Of(ink.All).Count);
-        return _counted.Drawings;
-    }
+    private string StatusOf(Source s) => s.Clock is null ? "Not connected" : s.Drawings is not { } d ? s.Clock.State.Status
+        : $"Connected. {Count(s.Count())}"
+          + (d.CannotBeSaved ? ". They cannot be saved" : d.Trouble.Length > 0 ? ". The file is busy, trying again" : d.IsLoaded ? "" : ". Recognizing it")
+          + (_view == s ? "" : ". Something else is in view");
 
     private static string Count(int drawings) => drawings == 1 ? "1 drawing" : $"{drawings} drawings";
 
     public void ApplySettings(TimeSpan now)
     {
-        bool wanted = settings().LeagueReplays;
-        if (wanted && _league is null) _league = new LeagueReplay();
-        else if (!wanted && _league is not null)
-        {
-            Close(now);
-            _league.Dispose();
-            _league = null;
-        }
+        Turn(_league, _settings().LeagueReplays, () => new LeagueReplay());
+        Turn(_videos, _settings().Videos, () => new WindowsMedia());
         Tick(now);
+
+        void Turn(Source s, bool wanted, Func<IClock> start)
+        {
+            if (wanted && s.Clock is null) s.Clock = start();
+            else if (!wanted && s.Clock is not null)
+            {
+                Close(s, now);
+                s.Clock.Dispose();
+                s.Clock = null;
+            }
+        }
     }
 
-    /// <summary>Finds out now, and not within <see cref="LookAfter"/>, whether the replay is covered.</summary>
-    public void LookAgain(TimeSpan now)
+    public void Tick(TimeSpan now) => Tick(now, pressed: false);
+
+    /// <summary>Finds out now, and not within <see cref="LookAfter"/>, what the user is looking at.</summary>
+    /// <param name="pressed">A mark starts at the mouse, so what lies there is what counts.</param>
+    public void LookAgain(TimeSpan now, bool pressed)
     {
         if (!IsConnected) return;
         _lookAt = now;
-        Tick(now);
+        Tick(now, pressed);
     }
 
-    public void Tick(TimeSpan now)
+    private void Tick(TimeSpan now, bool pressed)
     {
-        Follow(_league?.State, now);
+        foreach (Source s in _sources) Follow(s, now);
+        // A frozen screen belongs to what was in view when it froze.
+        if (now >= _lookAt && !_session.HasFrozenScreen)
+        {
+            _lookAt = now + LookAfter;
+            Look(pressed);
+        }
+        ReplayState? state = _view?.State;
+        _session.UseReplay(state is not null && _settings().KeepWithReplay ? _view!.Drawings!.Ink : null, now);
+        // The one shown can differ from the one in view while a mark or frozen screen holds on to it.
+        if (state is not null && _session.LiveInk == _view!.Drawings!.Ink) _session.SetReplayTime(state.Time, state.Playback.IsRunning);
+
         // Also while searching, so Settings shows what is going on.
-        var shown = (Status, IsInView, IsKeeping);
+        var shown = (LeagueStatus, VideoStatus, IsInView, IsKeeping);
         if (shown == _shown) return;
         _shown = shown;
         Changed?.Invoke();
     }
 
-    private void Follow(ReplayState? state, TimeSpan now)
+    private void Follow(Source s, TimeSpan now)
     {
-        if (_drawings is not null && (state?.Connection ?? 0) != _connection && !Release(now)) return;
+        ReplayState? state = s.Clock?.State;
+        if (s.Drawings is not null && (state?.Connection ?? 0) != s.Connection && !Release(s, now)) return;
         if (state is not { IsConnected: true }) return;
-        if (_drawings is null) Open(state, now);
-        ReplayDrawings d = _drawings!;
+        if (s.Drawings is null) Open(s, state, now);
+        ReplayDrawings d = s.Drawings!;
         d.Length = state.Playback.Length;
-        _fingerprint = state.Fingerprint;
-        if (now >= _lookAt)
-        {
-            _lookAt = now + LookAfter;
-            (_inView, Area? window) = LeagueWindow.Look(state.ProcessId);
-            d.Window = window ?? d.Window;
-        }
+        s.Fingerprint = state.Fingerprint;
         if (d.Update(state.Fingerprint, now) && d.Ink.All.Count > 0)
         {
             bool moved = d is { SavedWindow: { } then, Window: { } here } && then != here;
-            tell(moved ? "League's window has moved, so your drawings may be off" : $"Replay connected: {Count(DrawingsIn(d.Ink))}");
+            _tell(moved ? "The window has moved, so your drawings may be off" : $"{s.Name} connected: {Count(s.Count())}");
         }
-        Report(d);
-        session.UseReplay(_inView && settings().KeepWithReplay ? d.Ink : null, now);
-        session.SetReplayTime(state.Time, state.Playback.IsRunning);
+        Report(s);
     }
 
-    private void Open(ReplayState state, TimeSpan now)
+    private void Open(Source s, ReplayState state, TimeSpan now)
     {
-        _drawings = new ReplayDrawings(_files, now);
-        _connection = state.Connection;
-        _counted = (-1, 0, 0);
+        s.Drawings = new ReplayDrawings(s.Files, now) { LengthSlack = state.LengthSlack };
+        s.Connection = state.Connection;
+        s.Counted = (-1, 0, 0);
+        s.Target = null;
+        s.Trouble = "";
+        s.Drawings.Window = TopWindows.All().Where(w => !w.Minimized && s.IsWindow(s, w)).Select(w => (Area?)w.Area).FirstOrDefault();
         _lookAt = now;
-        _target = null;
-        _resume = false;
-        _trouble = "";
-        tell("Replay connected");
+        // Videos come and go all day. They only speak up when they have drawings.
+        if (s == _league) _tell("Replay connected");
     }
 
-    private void Report(ReplayDrawings d)
+    /// <summary>Decides which of the two the user is looking at, if any.</summary>
+    private void Look(bool pressed)
     {
-        if (d.Trouble == _trouble) return;
-        _trouble = d.Trouble;
-        if (_trouble.Length > 0) Log.Write("Drawings of a replay: " + _trouble);
-        if (d.CannotBeSaved) Problem?.Invoke("The saved drawings of this replay are from a newer tailspen. New ones work, but are not saved.");
+        Source[] open = [.. _sources.Where(s => s.State is not null)];
+        if (open.Length == 0)
+        {
+            _view = null;
+            _elsewhere = false;
+            return;
+        }
+        List<TopWindow> windows = TopWindows.All();
+        foreach (Source s in open)
+            if (windows.Where(w => !w.Minimized && s.IsWindow(s, w)).Select(w => (Area?)w.Area).FirstOrDefault() is { } area) s.Drawings!.Window = area;
+
+        Source? under = open.FirstOrDefault(s => IsAt(s, Screens.Mouse));
+        // League may not say which window is its own. Then it is taken to be there.
+        if (under is null && open.Contains(_league) && !windows.Any(w => _league.IsWindow(_league, w))) under = _league;
+        if (under is not null)
+        {
+            _view = under;
+            _elsewhere = false;
+        }
+        else if (pressed)
+        {
+            // A slide on another monitor, for example. Stay there until the mouse comes back.
+            _view = null;
+            _elsewhere = true;
+        }
+        else
+        {
+            if (_view is not null && !IsUncovered(_view)) _view = null;
+            if (_view is null && !_elsewhere) _view = open.FirstOrDefault(IsUncovered);
+        }
+
+        bool IsAt(Source s, (int, int) point) => windows.Where(w => w.Holds(point)).Take(1).Any(w => s.IsWindow(s, w));
+        bool IsUncovered(Source s) => open.Contains(s) && windows.Where(w => !w.Minimized && s.IsWindow(s, w)).Take(1).Any(w => IsAt(s, w.Middle));
     }
 
-    /// <summary>Saves, and lets go of the replay that was open.</summary>
+    private void Report(Source s)
+    {
+        ReplayDrawings d = s.Drawings!;
+        if (d.Trouble == s.Trouble) return;
+        s.Trouble = d.Trouble;
+        if (s.Trouble.Length > 0) Log.Write($"Drawings of a {s.Name.ToLowerInvariant()}: {s.Trouble}");
+        if (d.CannotBeSaved) Problem?.Invoke("The saved drawings here are from a newer tailspen. New ones work, but are not saved.");
+    }
+
+    /// <summary>Saves, and lets go of what was open.</summary>
     /// <returns>False if it has to be tried again: its marks are still on a frozen screen or under a board, or the file is busy.</returns>
-    private bool Release(TimeSpan now)
+    private bool Release(Source s, TimeSpan now)
     {
-        ReplayDrawings d = _drawings!;
-        bool saved = d.Finish(_fingerprint, now);
-        Report(d);
-        if (!session.UseReplay(null, now) || !saved) return false;
-        if (d.HasUnsaved && !d.CannotBeSaved) Problem?.Invoke("The last drawings of this replay could not be saved.");
-        _drawings = null;
-        _inView = false;
+        ReplayDrawings d = s.Drawings!;
+        if (_view == s) _view = null;
+        bool saved = d.Finish(s.Fingerprint, now);
+        Report(s);
+        if (_session.LiveInk == d.Ink && !_session.UseReplay(null, now) || !saved) return false;
+        if (d.HasUnsaved && !d.CannotBeSaved) Problem?.Invoke("The last drawings could not be saved.");
+        s.Drawings = null;
         return true;
     }
 
-    /// <summary>Saves and lets go, for quitting and disconnecting. Waits a moment if it has to.</summary>
+    /// <summary>Saves and lets go of everything, for quitting.</summary>
     /// <returns>False if the last drawings could not be saved.</returns>
-    public bool Close(TimeSpan now)
+    public bool Close(TimeSpan now) => _sources.Select(s => Close(s, now)).ToArray().All(saved => saved);
+
+    /// <summary>Waits a moment if it has to.</summary>
+    private bool Close(Source s, TimeSpan now)
     {
-        if (_drawings is not { } d) return true;
-        _league?.Flush(TimeSpan.FromSeconds(0.5)); // the replay should go on if we paused it
-        for (int i = 0; i < 20 && !d.Finish(_fingerprint, now); i++) Thread.Sleep(50);
-        Release(now);
+        if (s.Drawings is not { } d) return true;
+        s.Clock?.Flush(TimeSpan.FromSeconds(0.5)); // it should go on if we paused it
+        for (int i = 0; i < 20 && !d.Finish(s.Fingerprint, now); i++) Thread.Sleep(50);
+        Release(s, now);
         return !d.HasUnsaved || d.CannotBeSaved; // the user already knows about the last one
     }
 
-    public void DeleteDrawings() => _drawings?.Ink.DeleteAll();
+    public void DeleteDrawings() => _view?.Drawings?.Ink.DeleteAll();
 
     // --- Playing
 
-    /// <summary>Pauses the replay for a freeze.</summary>
-    /// <returns>False if no playing replay is in view, so something else may need pausing.</returns>
+    /// <summary>Pauses the replay or video in view for a freeze.</summary>
+    /// <returns>False if none is playing there, so something else may need pausing.</returns>
     public bool PauseForFreeze()
     {
-        if (!IsInView || _league is null || _league.IsPaused) return false;
-        _league.Pause();
-        return _resume = true;
+        if (_view is not { State: not null, Clock: { IsPaused: false } clock }) return false;
+        clock.Pause();
+        _resume = (_view, _view.Connection);
+        return true;
     }
 
     public void ResumeAfterFreeze()
     {
-        if (_resume) _league?.Play();
-        _resume = false;
+        if (_resume is { } r && r.Source.State?.Connection == r.Connection) r.Source.Clock!.Play();
+        _resume = null;
     }
 
-    /// <summary>Leaves the replay paused.</summary>
-    public void ForgetPause() => _resume = false;
+    /// <summary>Leaves it paused.</summary>
+    public void ForgetPause() => _resume = null;
 
     /// <summary>Goes to the next or previous drawing and pauses there.</summary>
     /// <param name="direction">1 for the next one, -1 for the previous one.</param>
     /// <returns>False if there is none.</returns>
     public bool GoToDrawing(int direction)
     {
-        if (_drawings is null || _league?.State is not { IsConnected: true } state) return false;
-        bool atTarget = _target is { } t && (state.Busy || state.Playback.Paused && (state.Time - t).Duration() < AtTarget);
-        IReadOnlyList<TimeSpan> moments = Moments.Of(_drawings.Ink.All);
-        int i = Moments.Find(moments, atTarget ? _target!.Value : state.Time, direction);
-        if (i < 0)
+        if (_view is not { State: { } state } s) return false;
+        if (state.Ended)
         {
-            tell(moments.Count == 0 ? "No drawings in this replay yet" : direction > 0 ? "No later drawing" : "No earlier drawing");
+            _tell("The video has ended. Start it again first");
             return false;
         }
-        _target = moments[i];
-        _league.Show(moments[i]);
-        tell($"Drawing {i + 1} of {moments.Count}, at {(int)moments[i].TotalMinutes}:{moments[i].Seconds:00}");
+        bool atTarget = s.Target is { } t && (state.Busy || state.Playback.Paused && (state.Time - t).Duration() < AtTarget);
+        IReadOnlyList<TimeSpan> moments = Moments.Of(s.Drawings!.Ink.All);
+        int i = Moments.Find(moments, atTarget ? s.Target!.Value : state.Time, direction);
+        if (i < 0)
+        {
+            _tell(moments.Count == 0 ? $"No drawings in this {s.Name.ToLowerInvariant()} yet" : direction > 0 ? "No later drawing" : "No earlier drawing");
+            return false;
+        }
+        s.Target = moments[i];
+        s.Clock!.Show(moments[i]);
+        _tell($"Drawing {i + 1} of {moments.Count}, at {(int)moments[i].TotalMinutes}:{moments[i].Seconds:00}");
         return true;
     }
 
-    public void Dispose() => _league?.Dispose();
-}
-
-/// <summary>Finds out whether the user is looking at League or at something in front of it.</summary>
-internal static class LeagueWindow
-{
-    /// <param name="processId">League's process as League itself reported it. Its window is found by that; the process is never opened.</param>
-    /// <returns>In view also when it cannot be found, because then an open replay is the best guess.</returns>
-    public static (bool InView, Area? Window) Look(int? processId)
+    public void Dispose()
     {
-        if (processId is not { } league) return (true, null);
-        var inFront = new List<Native.RECT>();
-        Native.RECT? found = null;
-        bool minimized = false;
-        Native.EnumWindows((window, _) => // from front to back
-        {
-            if (!Native.IsWindowVisible(window)) return true;
-            Native.GetWindowThreadProcessId(window, out uint process);
-            if (process == Environment.ProcessId) return true;
-            if (Native.IsIconic(window))
-            {
-                minimized |= process == league;
-                return true;
-            }
-            if (!Native.GetWindowRect(window, out Native.RECT r) || r.Right - r.Left < 200 || r.Bottom - r.Top < 200) return true;
-            if (process == league)
-            {
-                found = r;
-                return false;
-            }
-            // Overlays such as those of Discord or a graphics card let clicks through and hide nothing.
-            bool seeThrough = (Native.GetWindowLongPtr(window, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) != 0;
-            bool hidden = Native.DwmGetWindowAttribute(window, Native.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0;
-            if (!seeThrough && !hidden) inFront.Add(r);
-            return true;
-        }, 0);
-        if (found is not { } f) return (!minimized, null);
-        int x = (f.Left + f.Right) / 2, y = (f.Top + f.Bottom) / 2;
-        return (!inFront.Any(r => x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom), new Area(f.Left, f.Top, f.Right - f.Left, f.Bottom - f.Top));
+        foreach (Source s in _sources) s.Clock?.Dispose();
     }
 }

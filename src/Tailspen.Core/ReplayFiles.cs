@@ -37,12 +37,12 @@ public sealed class ReplayFiles(string folder)
     /// seconds: "4f0c...-1873.4.json", or "unknown-1873.4.json" if League did not say who played.
     /// </summary>
     /// <param name="fingerprint">From <see cref="ReplayState.Fingerprint"/>, or null if it is not known.</param>
-    public string PathFor(string? fingerprint, TimeSpan length)
+    public string PathFor(string? fingerprint, TimeSpan length, TimeSpan? slack = null)
     {
         string[] paths = Directory.Exists(folder) ? Directory.GetFiles(folder, "*-*.json") : [];
         var near = paths.Select(path => (Path: path, Parts: Path.GetFileNameWithoutExtension(path).Split('-', 2)))
             .Select(f => (f.Path, Who: f.Parts[0], Away: double.TryParse(f.Parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double s) ? Math.Abs(s - length.TotalSeconds) : double.NaN))
-            .Where(f => f.Who == fingerprint ? f.Away <= LengthSlack.TotalSeconds : (fingerprint is null || f.Who == Unknown) && f.Away <= LengthAlone.TotalSeconds)
+            .Where(f => f.Who == fingerprint ? f.Away <= (slack ?? LengthSlack).TotalSeconds : (fingerprint is null || f.Who == Unknown) && f.Away <= LengthAlone.TotalSeconds)
             .OrderBy(f => f.Who == fingerprint ? 0 : 1).ThenBy(f => f.Away).FirstOrDefault();
         return near.Path ?? Path.Combine(folder, FormattableString.Invariant($"{fingerprint ?? Unknown}-{length.TotalSeconds:0.0}.json"));
     }

@@ -22,6 +22,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
 
     public InkDocument Ink { get; } = new(fades: false, replay: true);
     public TimeSpan Length { get; set; }
+    public TimeSpan LengthSlack { get; set; } = ReplayFiles.LengthSlack;
 
     /// <summary>Where League's window is, kept with the drawings.</summary>
     public Area? Window { get; set; }
@@ -43,6 +44,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
     /// <returns>True once: when the replay was recognized and its drawings are loaded.</returns>
     public bool Update(string? fingerprint, TimeSpan now)
     {
+        _closing = null;
         if (!IsLoaded)
         {
             bool recognized = fingerprint is not null || now - opened >= WaitForPlayers;
@@ -68,7 +70,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         if (CannotBeSaved) return false;
         try
         {
-            string file = files.PathFor(fingerprint, Length);
+            string file = files.PathFor(fingerprint, Length, LengthSlack);
             if (file == _file) return true;
             SavedReplay saved = ReplayFiles.Load(file, Ink.All.Select(s => s.Id).Append(0).Min());
             Ink.Load(saved.Strokes.Where(s => !Ink.All.Any(s.IsCopyOf))); // a move that was cut short leaves copies

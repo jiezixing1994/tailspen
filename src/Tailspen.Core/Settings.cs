@@ -86,7 +86,10 @@ public sealed class Settings
     /// <summary>Look for a replay that is open in League.</summary>
     public bool LeagueReplays { get; set; }
 
-    /// <summary>Marks on an open replay belong to its clock. Off means ordinary marks there too.</summary>
+    /// <summary>Look for a video that is open in a browser.</summary>
+    public bool Videos { get; set; } = true;
+
+    /// <summary>Marks on an open replay or video belong to its clock. Off means ordinary marks there too.</summary>
     public bool KeepWithReplay { get; set; } = true;
 
     public Dictionary<Command, KeyChoice> Keys { get; set; } = [];

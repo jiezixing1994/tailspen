@@ -150,7 +150,7 @@ internal static partial class Native
     [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);
 
-    // --- Finding League's window
+    // --- Finding the window of a replay or video
 
     public const int DWMWA_CLOAKED = 14;
 

@@ -14,6 +14,14 @@ namespace Tailspen.Core;
 public sealed record ReplayState(int Connection, Playback Playback, long Taken, int? ProcessId, string? Fingerprint, bool Busy, string Status)
 {
     public bool IsConnected => Connection != 0;
+
+    /// <summary>A video that has ended and is not shared any more. It cannot be sent anywhere until it plays again.</summary>
+    public bool Ended { get; init; }
+
+    /// <summary>Two lengths this close are the same replay or video.</summary>
+    public TimeSpan LengthSlack { get; init; } = ReplayFiles.LengthSlack;
+
+    public static ReplayState None(string status) => new(0, default, 0, null, null, false, status);
     public TimeSpan Time => Playback.TimeAfter(Stopwatch.GetElapsedTime(Taken));
 }
 
@@ -21,7 +29,7 @@ public sealed record ReplayState(int Connection, Playback Playback, long Taken, 
 /// Reads and sets the time of the replay that is open in League, through Riot's Replay API on this computer.
 /// https://developer.riotgames.com/docs/lol. League only offers it for replays, not during a live game.
 /// </summary>
-public sealed class LeagueReplay : IDisposable
+public sealed class LeagueReplay : IClock
 {
     public const string Address = "https://127.0.0.1:2999/";
 
@@ -48,19 +56,17 @@ public sealed class LeagueReplay : IDisposable
         // League signs its own certificate. That is fine here, because the other end is always this computer.
         if (new Uri(address).IsLoopback) handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         _http = new HttpClient(handler) { BaseAddress = new Uri(address), Timeout = _patience };
-        _state = None("Looking for an open replay");
+        _state = ReplayState.None("Looking for an open replay");
         _work = Task.Run(RunAsync);
     }
 
     public ReplayState State => _ordersOpen > 0 && !_state.Busy ? _state with { Busy = true } : _state;
 
-    /// <summary>Paused, or about to be because of an order that is still under way.</summary>
     public bool IsPaused => _ordersOpen > 0 ? _orderedPause : _state.Playback.Paused;
 
     public void Pause() => Order("""{"paused":true}""", pause: true);
     public void Play() => Order("""{"paused":false}""", pause: false);
 
-    /// <summary>Goes to a replay time and pauses there.</summary>
     public void Show(TimeSpan time) => Order(JsonSerializer.Serialize(new { time = time.TotalSeconds, paused = true }), pause: true);
 
     private void Order(string json, bool pause)
@@ -71,10 +77,7 @@ public sealed class LeagueReplay : IDisposable
         _wake.Release();
     }
 
-    /// <summary>Waits until everything asked for has been sent, for quitting.</summary>
     public void Flush(TimeSpan limit) => SpinWait.SpinUntil(() => _ordersOpen == 0 || !_state.IsConnected, limit);
-
-    private static ReplayState None(string status) => new(0, default, 0, null, null, false, status);
 
     private async Task RunAsync()
     {
@@ -122,7 +125,7 @@ public sealed class LeagueReplay : IDisposable
                 if (lost || !_state.IsConnected)
                 {
                     while (_orders.TryDequeue(out _)) Interlocked.Decrement(ref _ordersOpen);
-                    _state = None(Explain(e));
+                    _state = ReplayState.None(Explain(e));
                 }
             }
             catch (Exception) { return; }

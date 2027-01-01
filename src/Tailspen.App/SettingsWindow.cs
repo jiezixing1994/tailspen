@@ -45,7 +45,7 @@ internal sealed class SettingsWindow : Window
     /// <summary>The toolbar can also be turned by dragging it while this window is open.</summary>
     private void OnRefreshed()
     {
-        ShowLeague();
+        ShowClocks();
         if (_vertical is not null) _vertical.IsChecked = S.IsDockUpright;
     }
 
@@ -84,7 +84,7 @@ internal sealed class SettingsWindow : Window
         Switch("Lesson recap: save every frozen drawing", S.Recap, on => S.Recap = on);
         Folder(S.RecapFolder, path => S.RecapFolder = path);
 
-        LeagueSection();
+        ClockSection();
 
         Section("Screenshots", "Every screenshot is copied, ready to paste.");
         Switch("Take the whole monitor without asking", S.ScreenshotWholeScreen, on => S.ScreenshotWholeScreen = on);
@@ -94,7 +94,7 @@ internal sealed class SettingsWindow : Window
         Section("Whiteboard and blackboard");
         Switch("Cover all monitors", S.BoardOnAllMonitors, on => S.BoardOnAllMonitors = on);
 
-        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the last three while a replay is open, the rest only while drawing.");
+        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the last three while a replay or video is open, the rest only while drawing.");
         _page.Children.Add(_keyMessage);
         ShowConflicts();
         foreach (Command c in Enum.GetValues<Command>()) KeyRow(c);
@@ -113,15 +113,26 @@ internal sealed class SettingsWindow : Window
         _page.Children.Add(about);
     }
 
-    private TextBlock? _league;
+    private TextBlock? _league, _videos;
     private Button? _deleteDrawings;
     private CheckBox? _keep;
 
-    private void LeagueSection()
+    private void ClockSection()
     {
-        Section("League replays", "Drawings belong to a moment in the replay and come back when you return to it.");
+        Section("Replays and videos", "Drawings belong to a moment in the replay or video and come back when you return to it.");
+        _keep = Switch("Keep drawings with their moment", S.KeepWithReplay, on => S.KeepWithReplay = on);
+        Switch("Videos and YouTube in Chrome and Edge", S.Videos, on =>
+        {
+            S.Videos = on;
+            _app.ApplySettings();
+            _app.RegisterKeys();
+            ShowConflicts();
+        });
+        _page.Children.Add(_videos = Theme.Text("", 12, "Quiet"));
+        TextBlock league = Theme.Text("League replays");
+        league.Margin = new Thickness(0, 12, 0, 2);
+        _page.Children.Add(league);
         _page.Children.Add(_league = Theme.Text("", 12, "Quiet"));
-        _keep = Switch("Keep drawings with the replay", S.KeepWithReplay, on => S.KeepWithReplay = on);
         var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var connect = new Button { Content = S.LeagueReplays ? "Disconnect from League" : "Connect to League", Margin = new Thickness(0, 0, 6, 0) };
         connect.Click += (_, _) =>
@@ -136,20 +147,22 @@ internal sealed class SettingsWindow : Window
         _deleteDrawings = new Button { Content = "Delete this replay's drawings" };
         _deleteDrawings.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "Delete every drawing in the replay that is open? This cannot be undone.", "tailspen", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, $"Delete every drawing in the {_app.Replay.CanDelete} that is open? This cannot be undone.", "tailspen", MessageBoxButton.OKCancel) == MessageBoxResult.OK)
                 _app.DeleteReplayDrawings();
         };
         row.Children.Add(connect);
         row.Children.Add(_deleteDrawings);
         _page.Children.Add(row);
-        ShowLeague();
+        ShowClocks();
     }
 
-    private void ShowLeague()
+    private void ShowClocks()
     {
         if (_league is null) return;
-        _league.Text = S.LeagueReplays ? _app.Replay.Status : "Not connected";
-        _deleteDrawings!.Visibility = _app.Replay.CanDelete ? Visibility.Visible : Visibility.Collapsed;
+        _league.Text = _app.Replay.LeagueStatus;
+        _videos!.Text = S.Videos ? _app.Replay.VideoStatus : "Turned off";
+        _deleteDrawings!.Content = $"Delete this {_app.Replay.CanDelete}'s drawings";
+        _deleteDrawings.Visibility = _app.Replay.CanDelete is not null ? Visibility.Visible : Visibility.Collapsed;
         _keep!.IsChecked = S.KeepWithReplay;
     }
 
@@ -288,7 +301,7 @@ internal sealed class SettingsWindow : Window
         Command.Halo => "Ring around the mouse",
         Command.PreviousDrawing => "Go to the previous drawing",
         Command.NextDrawing => "Go to the next drawing",
-        Command.KeepWithReplay => "Keep drawings with the replay, or not",
+        Command.KeepWithReplay => "Keep drawings with their moment, or not",
         _ => c.ToString(),
     };
 
