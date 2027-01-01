@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Tailspen.Core.Recording;
 
 namespace Tailspen.App.Recording;
 
@@ -8,19 +9,31 @@ namespace Tailspen.App.Recording;
 /// </summary>
 internal sealed unsafe partial class VideoFile : IDisposable
 {
-    public const int SoundRate = 48000, Channels = 2, FramesPerSecond = 30;
+    public const int SoundRate = SoundSource.Rate, Channels = SoundMixer.Channels;
 
     private readonly int _width, _height;
     private readonly int _video, _sound;
     private nint _writer, _manager;
+    private bool _closed;
 
-    /// <param name="width">Of the video. The pictures handed in may be larger.</param>
-    public VideoFile(string path, Graphics graphics, int fromWidth, int fromHeight, int width, int height, int bitsPerSecond, bool useCard = true, bool pieces = true, int? vbr = 1)
+    /// <param name="fromWidth">Of the pictures handed in. Windows makes them smaller if the video is.</param>
+    /// <param name="useCard">Encode on the graphics card, if it can.</param>
+    public VideoFile(string path, Graphics graphics, int fromWidth, int fromHeight, VideoFormat format, bool useCard)
     {
         (_width, _height) = (fromWidth, fromHeight);
         Com.Check(MFStartup(0x20070, 0), "Starting the encoder");
+        try { Open(path, graphics, format, useCard, out _video, out _sound); }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void Open(string path, Graphics graphics, VideoFormat format, bool useCard, out int video, out int soundTrack)
+    {
         nint options = Attributes();
-        Set(options, Kind.Container, pieces ? Kind.PiecesMp4 : Kind.PlainMp4);
+        Set(options, Kind.Container, Kind.PiecesMp4);
         if (useCard)
         {
             Com.Check(MFCreateDXGIDeviceManager(out int token, out _manager), "Starting the encoder");
@@ -32,45 +45,43 @@ internal sealed unsafe partial class VideoFile : IDisposable
         Com.Check(MFCreateSinkWriterFromURL(path, 0, options, out _writer), "Creating the video file");
         Com.Release(ref options);
 
-        nint to = Picture(Kind.H264, width, height);
-        Set(to, Kind.BitRate, bitsPerSecond);
+        nint to = Picture(Kind.H264, format.Width, format.Height);
+        Set(to, Kind.BitRate, format.BitsPerSecond);
         Set(to, Kind.Profile, 100); // High
         Set(to, Kind.Matrix, 1);    // the colors of HD video, in the range video players expect
         Set(to, Kind.Primaries, 2);
         Set(to, Kind.Transfer, 5);
         Set(to, Kind.Range, 2);
-        _video = AddStream(to);
+        video = AddStream(to);
         nint from = Picture(Kind.Rgb32, _width, _height);
         Set(from, Kind.Stride, _width * 4);
         Set(from, Kind.Range, 1);
         nint how = Attributes();
-        if (vbr is { } mode)
-        {
-            Set(how, Kind.RateControl, mode);
-            Set(how, Kind.MaxBitRate, bitsPerSecond * 2);
-        }
-        Set(how, Kind.KeyPictureEvery, FramesPerSecond * 2);
-        SetInput(_video, from, how);
+        Set(how, Kind.RateControl, 1); // more for what moves, less for what stands still
+        Set(how, Kind.MaxBitRate, format.BitsPerSecond * 2);
+        Set(how, Kind.KeyPictureEvery, VideoFormat.FramesPerSecond * 2);
+        SetInput(video, from, how);
 
         nint voice = Sound(Kind.Aac);
         Set(voice, Kind.BytesPerSecond, 20000);
-        _sound = AddStream(voice);
+        soundTrack = AddStream(voice);
         nint plain = Sound(Kind.Pcm);
         Set(plain, Kind.BytesPerSecond, SoundRate * Channels * 2);
         Set(plain, Kind.BlockSize, Channels * 2);
-        SetInput(_sound, plain, 0);
+        SetInput(soundTrack, plain, 0);
 
         Com.Check(((delegate* unmanaged<nint, int>)Com.Method(_writer, 5))(_writer), "Starting the encoder");
     }
 
     /// <param name="picture">Must not be changed afterwards: the encoder reads it later.</param>
-    public void WritePicture(nint picture, TimeSpan at, TimeSpan length)
+    /// <param name="slot">Counts pictures from the start of the video. Where one is left out, Windows repeats the one before.</param>
+    public void WritePicture(nint picture, long slot)
     {
         fixed (Guid* kind = &Graphics.Texture)
         {
             Com.Check(MFCreateDXGISurfaceBuffer(kind, picture, 0, 0, out nint buffer), "Writing a picture");
             SetLength(buffer, _width * _height * 4);
-            Write(_video, buffer, at, length);
+            Write(_video, buffer, TimeSpan.FromTicks(slot * TimeSpan.TicksPerSecond / VideoFormat.FramesPerSecond), TimeSpan.FromSeconds(1.0 / VideoFormat.FramesPerSecond));
         }
     }
 
@@ -85,8 +96,6 @@ internal sealed unsafe partial class VideoFile : IDisposable
         SetLength(buffer, bytes);
         Write(_sound, buffer, at, TimeSpan.FromSeconds((double)samples.Length / Channels / SoundRate));
     }
-
-    public void Gap(TimeSpan at) => ((delegate* unmanaged<nint, int, long, int>)Com.Method(_writer, 7))(_writer, _video, at.Ticks);
 
     public void Finish() => Com.Check(((delegate* unmanaged<nint, int>)Com.Method(_writer, 11))(_writer), "Finishing the video file");
 
@@ -133,7 +142,7 @@ internal sealed unsafe partial class VideoFile : IDisposable
         Set(type, Kind.Major, Kind.Video);
         Set(type, Kind.Format, format);
         Set(type, Kind.Size, (long)width << 32 | (uint)height);
-        Set(type, Kind.Rate, (long)FramesPerSecond << 32 | 1);
+        Set(type, Kind.Rate, (long)VideoFormat.FramesPerSecond << 32 | 1);
         Set(type, Kind.PixelShape, 1L << 32 | 1);
         Set(type, Kind.Interlace, 2); // whole pictures
         return type;
@@ -167,7 +176,8 @@ internal sealed unsafe partial class VideoFile : IDisposable
 
     public void Dispose()
     {
-        if (_writer == 0) return;
+        if (_closed) return;
+        _closed = true;
         Com.Release(ref _writer);
         Com.Release(ref _manager);
         MFShutdown();
@@ -191,7 +201,6 @@ internal sealed unsafe partial class VideoFile : IDisposable
             H264 = new("34363248-0000-0010-8000-00aa00389b71"), Rgb32 = new("00000016-0000-0010-8000-00aa00389b71"),
             Aac = new("00001610-0000-0010-8000-00aa00389b71"), Pcm = new("00000001-0000-0010-8000-00aa00389b71"),
             Container = new("150ff23f-4abc-478b-ac4f-e1916fba1cca"), PiecesMp4 = new("9ba876f1-419f-4b77-a1e0-35959d9d4004"),
-            PlainMp4 = new("dc6cd05d-b9d0-40ef-bd35-fa622c1ab28a"),
             Manager = new("ec822da2-e1e9-4b29-a0d8-563c719f5269"), UseHardware = new("a634a91c-822b-41b9-a494-4de4643612b0"),
             RateControl = new("1c0608e9-370c-4710-8a58-cb6181c42423"), MaxBitRate = new("9651eae4-39b9-4ebf-85ef-d7f444ec7465"),
             KeyPictureEvery = new("95f31b26-95a4-41aa-9303-246a7fc6eef1");

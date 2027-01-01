@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Tailspen.App.Recording;
 using Tailspen.Core;
 
 namespace Tailspen.App;
@@ -76,6 +77,7 @@ internal sealed class Controller : IDisposable
         };
         Replay.Problem += text => Problem?.Invoke(text);
         _replayTick.Tick += (_, _) => FollowReplay();
+        Lessons = new RecorderCard(this);
 
         OpenLiveWindows();
         RegisterKeys();
@@ -89,6 +91,7 @@ internal sealed class Controller : IDisposable
 
     public InkSession Session { get; } = new();
     public ReplayLink Replay { get; }
+    public RecorderCard Lessons { get; }
     public ToolBox Tools { get; private set; }
     public Settings Settings => Tools.Settings;
     public List<Command> ConflictingKeys { get; } = [];
@@ -111,6 +114,11 @@ internal sealed class Controller : IDisposable
 
     public async void Run(Command command)
     {
+        switch (command) // also while the screenshot picker is open: nothing may keep a recording from stopping
+        {
+            case Command.Record: Lessons.Press(); return;
+            case Command.PauseRecording: Lessons.PauseOrResume(); return;
+        }
         if (_picker is not null)
         {
             if (command == Command.Leave) _picker.Cancel();
@@ -254,7 +262,8 @@ internal sealed class Controller : IDisposable
         Refreshed?.Invoke();
     }
 
-    private void Tell(string text)
+    /// <summary>A short note by the mouse.</summary>
+    public void Tell(string text)
     {
         if (Settings.ShowHints) _hint.Tell(text, Settings.Color, Tools.IsSettingFadeTime(Now) ? ToolBox.FadeTimeIdle : null);
     }
@@ -503,8 +512,10 @@ internal sealed class Controller : IDisposable
         BackToLive();
         if (_save.IsEnabled) SaveNow();
         var lost = new List<string>();
+        var waited = Stopwatch.StartNew();
+        if (!Lessons.Close(TimeSpan.FromSeconds(3))) lost.Add("The recorded lesson is not finished yet. That happens the next time tailspen starts. Nothing is lost.");
         if (!Replay.Close(Now)) lost.Add("The last drawings of the replay could not be saved.");
-        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(3)); // the watchdog ends a longer wait
+        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(Math.Max(0.5, 4 - waited.Elapsed.TotalSeconds))); // the watchdog ends a longer wait
         if (!finished || !_recaps.All(r => r.Result)) lost.Add($"The last lesson picture could not be saved in {Settings.RecapFolder}.");
         return lost;
     }
@@ -652,6 +663,7 @@ internal sealed class Controller : IDisposable
     {
         _halo.Raise();
         RaiseToolbar();
+        Lessons.Raise();
     }
 
     private void OpenLiveWindows()
@@ -723,11 +735,19 @@ internal sealed class Controller : IDisposable
     // --- Things that happen to the PC
 
     private void OnDisplayChanged(object? sender, EventArgs e) => ResetScreens();
-    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e) => ResetScreens();
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect) PauseLesson();
+        ResetScreens();
+    }
     private void OnPowerChanged(object sender, PowerModeChangedEventArgs e)
     {
+        if (e.Mode == PowerModes.Suspend) PauseLesson();
         if (e.Mode != PowerModes.StatusChange) ResetScreens(); // StatusChange is only the battery
     }
+
+    /// <summary>Nobody is in front of the screen, so the microphone has to close. Only the user starts it again.</summary>
+    private void PauseLesson() => _dispatcher.BeginInvoke(Lessons.PauseForAbsence);
 
     private void ResetScreens() => _dispatcher.BeginInvoke(() =>
     {
@@ -738,6 +758,7 @@ internal sealed class Controller : IDisposable
         OpenLiveWindows();
         Sync();
         ScreensReset?.Invoke();
+        Lessons.Place();
     });
 
     /// <summary>

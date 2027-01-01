@@ -1,35 +1,44 @@
 using System.IO;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using Tailspen.App;
 using Tailspen.App.Recording;
+using WF = System.Windows.Forms;
 static class P {
-  [DllImport("user32.dll")] static extern nint MonitorFromPoint(long p, uint f);
-  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
-  static void Main() {
-    foreach (var (name, card, mode) in new[] { ("a-card",true,0),("b-card",true,1),("c-card",true,2),("a-soft",false,0),("b-soft",false,1),("c-soft",false,2) })
-      try { Run(name, card, mode); } catch (Exception e) { Console.WriteLine($"{name}: {e.Message} {e.StackTrace}"); }
+  static WF.Form form = null!;
+  [STAThread] static void Main() {
+    var mics = SoundSource.Microphones();
+    foreach (var m in mics) Console.WriteLine($"mic {m.Name} {m.Id}");
+    var ui = new Thread(() => { form = new WF.Form { Text = "flash", BackColor = System.Drawing.Color.Black, TopMost = true, FormBorderStyle = WF.FormBorderStyle.None, Bounds = new(0,0,1024,768) }; form.Show(); WF.Application.Run(form); });
+    ui.SetApartmentState(ApartmentState.STA); ui.Start(); Thread.Sleep(1000);
+    Test("voice", new(new Native.POINT{X=50,Y=50}, mics.FirstOrDefault()?.Id, false, true, Path.GetFullPath("out1")), true);
+    Test("computer", new(new Native.POINT{X=50,Y=50}, null, true, true, Path.GetFullPath("out2")), false);
+    var bad = new Recorder(new(new Native.POINT{X=50,Y=50}, "{0.0.1.00000000}.{nothing}", false, true, Path.GetFullPath("out3")));
+    try { bad.Started.Wait(8000); Console.WriteLine("BAD MIC STARTED"); } catch (Exception e) { Console.WriteLine("bad mic: " + e.InnerException?.Message); }
+    form.Invoke(form.Close);
+    if (File.Exists(Path.Combine(Log.Folder, "log.txt"))) Console.WriteLine(File.ReadAllText(Path.Combine(Log.Folder, "log.txt")));
   }
-  static void Run(string name, bool card, int mode) {
-    using var g = new Graphics();
-    using var s = new ScreenSource(g, MonitorFromPoint(0, 1));
-    int w = s.Width & ~1, h = s.Height & ~1;
-    string path = Path.GetFullPath(name + ".mp4");
-    using (var f = new VideoFile(path, g, w, h, 320, 240, 200_000, card)) {
-      var sound = new short[1600*2];
-      for (int i = 0; i < 180; i++) {   // 6 s, pictures 60..119 and 130..132 missing
-        bool gap = i is >= 60 and < 120 or >= 130 and < 133;
-        var at = TimeSpan.FromSeconds(i/30.0);
-        if (!gap) {
-          double len = mode == 1 ? (i == 59 ? 61 : i == 129 ? 4 : 1) : 1;
-          nint p = g.CreatePicture(w, h); s.CopyTo(p); f.WritePicture(p, at, TimeSpan.FromSeconds(len/30)); Marshal.Release(p);
-        } else if (mode == 2) f.Gap(at);
-        f.WriteSound(sound, at);
-        if (!gap) Thread.Sleep(10);
-      }
-      f.Finish();
+  static byte[] Beep() { int n = 4800; var ms = new MemoryStream(); var w = new BinaryWriter(ms); w.Write("RIFF"u8); w.Write(36+n*4); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)2); w.Write(48000); w.Write(192000); w.Write((short)4); w.Write((short)16); w.Write("data"u8); w.Write(n*4); for (int i=0;i<n;i++){ short v=(short)(12000*Math.Sin(i*2*Math.PI*1000/48000)); w.Write(v); w.Write(v);} return ms.ToArray(); }
+  static void Test(string name, LessonOptions o, bool full) {
+    var r = new Recorder(o);
+    try { r.Started.Wait(10000); } catch (Exception e) { Console.WriteLine($"{name} did not start: {e.InnerException?.Message}"); return; }
+    var player = new System.Media.SoundPlayer(new MemoryStream(Beep())); player.Load();
+    var c = Stopwatch.StartNew(); var cpu = Process.GetCurrentProcess().TotalProcessorTime;
+    void Flash() { form.BeginInvoke(() => form.BackColor = System.Drawing.Color.White); player.Play(); Thread.Sleep(100); form.BeginInvoke(() => form.BackColor = System.Drawing.Color.Black); }
+    void Until(double s) { while (c.Elapsed.TotalSeconds < s) Thread.Sleep(1); }
+    for (int i = 0; i < (full ? 12 : 4); i++) {
+      Until(1 + i);
+      if (full && i == 4) { r.Pause(); Console.WriteLine($"paused at {r.Length}"); }
+      if (full && i == 7) { r.Resume(); Until(7.4); }
+      if (full && i == 9) { r.SetMuted(true); Thread.Sleep(200); }
+      if (full && i == 11) { r.SetMuted(false); Until(11.9); }
+      if (i == 2) Console.WriteLine($"{name}: level {r.VoiceSource?.TakeLevel()} bytes {r.Bytes} stuck {r.IsStuck}");
+      Console.WriteLine($"flash at video time {r.Length.TotalSeconds:F3} paused {r.IsPaused} muted {r.IsMuted} mic open {r.VoiceSource is not null}");
+      Flash();
     }
-    byte[] b = File.ReadAllBytes(path);
-    Console.WriteLine($"{name}: {b.Length} bytes");
-    Console.WriteLine($"BEGIN {name}"); string t = Convert.ToBase64String(b); for (int i = 0; i < t.Length; i += 4000) Console.WriteLine(t.Substring(i, Math.Min(4000, t.Length-i))); Console.WriteLine("END");
+    Thread.Sleep(600);
+    Console.WriteLine($"{name}: cpu {(Process.GetCurrentProcess().TotalProcessorTime-cpu).TotalSeconds/c.Elapsed.TotalSeconds:P0}");
+    var t = Stopwatch.StartNew(); r.Stop(); var l = r.Finished.Result;
+    Console.WriteLine($"{name}: {l.Length} {l.Problem} files {string.Join(",", l.Files.Select(Path.GetFileName))} stopping took {t.ElapsedMilliseconds} ms");
+    foreach (var (f, k) in l.Files.Select((f,k)=>(f,k))) { byte[] b = File.ReadAllBytes(f); Console.WriteLine($"{b.Length} bytes"); if (b.Length > 2500000) continue; Console.WriteLine($"BEGIN {name}{k}"); string s = Convert.ToBase64String(b); for (int i = 0; i < s.Length; i += 4000) Console.WriteLine(s.Substring(i, Math.Min(4000, s.Length-i))); Console.WriteLine("END"); }
   }
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using Tailspen.Core;
+using Tailspen.Core.Recording;
 using Forms = System.Windows.Forms;
 
 namespace Tailspen.App;
@@ -76,15 +77,20 @@ internal static class Program
             else if (controller.ConflictingKeys.Count > 0)
                 Tell("Another app already uses: " + string.Join(", ", controller.ConflictingKeys.Select(c => settings.Keys[c].Name())) + ". You can change keys in Settings.");
             else Tell($"Hold {draw} to draw. Press {freeze} to freeze the screen.");
+            if (checking) return;
+            IReadOnlyList<string> rescued = await Task.Run(() => LessonFiles.Rescue(settings.LessonFolder, Log.Write));
+            if (rescued.Count > 0) Tell($"A recorded lesson that was cut off has been saved: {Path.GetFileName(rescued[0])}{(rescued.Count > 1 ? $" and {rescued.Count - 1} more" : "")}");
         };
 
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Freeze or unfreeze", null, (_, _) => controller.Run(Command.Freeze));
+        menu.Items.Add("Record a lesson", null, (_, _) => controller.Lessons.Toggle());
         menu.Items.Add("Show or hide the toolbar", null, (_, _) => controller.Run(Command.GhostMode));
         menu.Items.Add("Settings", null, (_, _) => OpenSettings());
         menu.Items.Add("Run self-check...", null, async (_, _) => await CheckFromMenu(controller, toolbar));
         menu.Items.Add("Quit", null, (_, _) =>
         {
+            if (controller.Lessons.IsRecording && MessageBox.Show("A lesson is being recorded. End it, save it and quit?", "tailspen", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
             IReadOnlyList<string> lost = controller.PrepareToQuit();
             if (lost.Count > 0) MessageBox.Show(string.Join("\n", lost), "tailspen");
             app.Shutdown();
@@ -109,6 +115,11 @@ internal static class Program
 
     private static async Task CheckFromMenu(Controller controller, Toolbar toolbar)
     {
+        if (controller.Lessons.IsRecording)
+        {
+            MessageBox.Show("A lesson is being recorded. Stop it first.", "tailspen");
+            return;
+        }
         if (MessageBox.Show("The self-check moves your mouse for about a minute. Please don't touch the mouse or keyboard until the report opens. It also replaces what you last copied.\n\nStart now?",
                 "tailspen", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         (_, string report) = await SelfCheck.RunAsync(controller, toolbar, null);

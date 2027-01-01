@@ -49,7 +49,7 @@ internal sealed class Toolbar : FloatingWindow
     private bool _dragged;
     private Tool _lastShape = Tool.Box, _lastZone = Tool.GroundCircle;
 
-    private sealed record Item(Border Face, FrameworkElement? Icon, Func<bool> IsOn, Func<bool> IsEnabled, Ellipse? InkDot, bool ForReplay);
+    private sealed record Item(Border Face, FrameworkElement? Icon, Func<bool> IsOn, Func<bool> IsEnabled, Ellipse? InkDot, bool ForReplay, Command? Key);
 
     public Toolbar(Controller app, Action openSettings) : base(clickThrough: false, hiddenFromStudents: true)
     {
@@ -127,6 +127,7 @@ internal sealed class Toolbar : FloatingWindow
         Button(Icons.Board, "Whiteboard. Right-click for the blackboard", Command.Whiteboard, () => _app.Run(Command.Whiteboard), () => s.Surface == Surface.Board,
             right: () => _app.Run(Command.Blackboard));
         Button(Icons.Camera, "Screenshot", Command.Screenshot, () => _app.Run(Command.Screenshot), () => false);
+        Button(Icons.Record, "Record a lesson", Command.Record, _app.Lessons.Toggle, () => _app.Lessons.IsVisible);
         Gap();
         Button(Icons.Settings, "Settings", null, _openSettings, () => false);
     }
@@ -168,7 +169,7 @@ internal sealed class Toolbar : FloatingWindow
         face.MouseLeftButtonUp += (_, e) => { if (!_dragged && (enabled?.Invoke() ?? true)) click(); };
         if (right is not null) face.MouseRightButtonUp += (_, _) => right();
         _row.Children.Add(face);
-        _items.Add(new Item(face, picture, isOn, enabled ?? (() => true), dot, forReplay));
+        _items.Add(new Item(face, picture, isOn, enabled ?? (() => true), dot, forReplay, key));
     }
 
     /// <param name="room">Below 10 it is only a space, without a line in it.</param>
@@ -263,7 +264,7 @@ internal sealed class Toolbar : FloatingWindow
             i.Face.BorderBrush = Theme.Brush("Line");
             i.Face.BorderThickness = new Thickness(on ? 1 : 0);
             i.Face.Opacity = i.IsEnabled() ? 1 : 0.36;
-            if (i.Icon is not null) Icons.Tint(i.Icon, Theme.Brush(on || hover ? "Text" : "Quiet"));
+            if (i.Icon is not null) Icons.Tint(i.Icon, Theme.Brush(i.Key == Command.Record && _app.Lessons.IsRecording ? "Recording" : on || hover ? "Text" : "Quiet"));
             if (i.InkDot is not null)
             {
                 i.InkDot.Visibility = on ? Visibility.Visible : Visibility.Collapsed;

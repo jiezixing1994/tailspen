@@ -10,6 +10,7 @@
   <SolidColorBrush x:Key="Quiet" Color="#B1B3B6"/>
   <SolidColorBrush x:Key="Accent" Color="#8FB8C9"/>
   <SolidColorBrush x:Key="Warning" Color="#D9A0BB"/>
+  <SolidColorBrush x:Key="Recording" Color="#FF453A"/>
   <SolidColorBrush x:Key="Line" Color="#24E5E6E8"/>
   <SolidColorBrush x:Key="Focus" Color="#8FDCF0"/>
 

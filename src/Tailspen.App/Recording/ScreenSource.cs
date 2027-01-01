@@ -20,6 +20,8 @@ internal sealed unsafe partial class ScreenSource : IDisposable
     private readonly GraphicsCaptureItem _item;
     private readonly Lock _gate = new();
     private nint _newest;
+    private volatile int _pictures;
+    private volatile bool _ended;
     private bool _closed;
 
     public ScreenSource(Graphics graphics, nint monitor)
@@ -30,7 +32,7 @@ internal sealed unsafe partial class ScreenSource : IDisposable
         _newest = graphics.CreatePicture(Width, Height);
         _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(graphics.ForWindows, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _item.Size);
         _pool.FrameArrived += (pool, _) => Take(pool);
-        _item.Closed += (_, _) => HasEnded = true;
+        _item.Closed += (_, _) => _ended = true;
         _session = _pool.CreateCaptureSession(_item);
         HideBorder(_session);
         _session.StartCapture();
@@ -40,16 +42,16 @@ internal sealed unsafe partial class ScreenSource : IDisposable
     public int Height { get; }
 
     /// <summary>Counts up with every new picture.</summary>
-    public int Pictures { get; private set; }
+    public int Pictures => _pictures;
 
     /// <summary>The monitor is gone or has another size.</summary>
-    public bool HasEnded { get; private set; }
+    public bool HasEnded => _ended;
 
-    /// <summary>Copies the newest picture.</summary>
-    public void CopyTo(nint picture)
+    /// <summary>Copies the top left part of the newest picture, which is all of it but for an odd last line.</summary>
+    public void CopyTo(nint picture, int width, int height)
     {
         lock (_gate)
-            if (!_closed) _graphics.Copy(_newest, picture, Width, Height);
+            if (!_closed) _graphics.Copy(_newest, picture, width, height);
     }
 
     private void Take(Direct3D11CaptureFramePool pool)
@@ -61,13 +63,13 @@ internal sealed unsafe partial class ScreenSource : IDisposable
             if (frame is null) return;
             if (frame.ContentSize.Width != Width || frame.ContentSize.Height != Height)
             {
-                HasEnded = true;
+                _ended = true;
                 return;
             }
             nint picture = Graphics.PictureOf(frame.Surface);
             _graphics.Copy(picture, _newest, Width, Height);
             Marshal.Release(picture);
-            Pictures++;
+            _pictures++;
         }
     }
 

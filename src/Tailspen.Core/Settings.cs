@@ -3,10 +3,10 @@ using System.Text.Json.Serialization;
 
 namespace Tailspen.Core;
 
-/// <summary>Everything a hotkey can do. The first three work at any time, the last three while a replay is open, the rest only while drawing.</summary>
+/// <summary>Everything a hotkey can do. The first five work at any time, the last three while a replay is open, the rest only while drawing.</summary>
 public enum Command
 {
-    Draw, Freeze, GhostMode,
+    Draw, Freeze, GhostMode, Record, PauseRecording,
     Leave, Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, GroundCircle, GroundPath, Text, Step, Eraser,
     Undo, Redo, Clear, PreviousColor, NextColor, FadeOnOff, FadeTime,
     Preset1, Preset2, Preset3, Preset4, Preset5,
@@ -92,6 +92,18 @@ public sealed class Settings
     /// <summary>Marks on an open replay or video belong to its clock. Off means ordinary marks there too.</summary>
     public bool KeepWithReplay { get; set; } = true;
 
+    /// <summary>The microphone for recordings: null if the user has not chosen yet, empty for no voice, otherwise its id.</summary>
+    public string? RecordMicrophone { get; set; }
+    public bool RecordComputerSound { get; set; }
+
+    /// <summary>A small file instead of a sharp picture.</summary>
+    public bool RecordSmall { get; set; }
+    public string LessonFolder { get; set; } = "";
+
+    /// <summary>The top right corner of the recording card in physical pixels, or null for its usual place.</summary>
+    public double? RecorderX { get; set; }
+    public double? RecorderY { get; set; }
+
     public Dictionary<Command, KeyChoice> Keys { get; set; } = [];
 
     public ToolSettings For(Tool tool) => Tools[tool];
@@ -117,6 +129,8 @@ public sealed class Settings
     public static readonly IReadOnlyDictionary<Command, KeyChoice> DefaultKeys = new Dictionary<Command, KeyChoice>
     {
         [Command.Draw] = new(0x29), [Command.Freeze] = new(0x29, Ctrl: true), [Command.GhostMode] = new(0x29, Ctrl: true, Shift: true),
+        // Away from Alt + 1 to 3, so a slip there does not end a recording.
+        [Command.Record] = new(0x0B, Alt: true), [Command.PauseRecording] = new(0x0A, Alt: true),
         [Command.Leave] = new(0x01),
         [Command.Pen] = new(0x10), [Command.Highlighter] = new(0x11), [Command.Arrow] = new(0x12), [Command.Eraser] = new(0x13),
         [Command.Line] = new(0x12, Shift: true), [Command.Text] = new(0x14), [Command.Step] = new(0x14, Shift: true),
@@ -132,7 +146,7 @@ public sealed class Settings
     };
 
     /// <summary>True for keys that work while the user is in another app.</summary>
-    public static bool IsGlobal(Command command) => command is Command.Draw or Command.Freeze or Command.GhostMode;
+    public static bool IsGlobal(Command command) => command is Command.Draw or Command.Freeze or Command.GhostMode or Command.Record or Command.PauseRecording;
 
     /// <summary>True for keys that work while a replay is in view.</summary>
     public static bool IsForReplay(Command command) => command is Command.PreviousDrawing or Command.NextDrawing or Command.KeepWithReplay;
@@ -171,6 +185,7 @@ public sealed class Settings
 
         ScreenshotFolder = OrDefault(ScreenshotFolder, Environment.SpecialFolder.MyPictures);
         RecapFolder = OrDefault(RecapFolder, Environment.SpecialFolder.MyDocuments);
+        LessonFolder = OrDefault(LessonFolder, Environment.SpecialFolder.MyVideos);
         return this;
 
         KeyChoice FreeKeyLike(KeyChoice key)

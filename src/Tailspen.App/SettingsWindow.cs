@@ -91,10 +91,13 @@ internal sealed class SettingsWindow : Window
         Switch("Also save as a file", S.ScreenshotSaves, on => S.ScreenshotSaves = on);
         Folder(S.ScreenshotFolder, path => S.ScreenshotFolder = path);
 
+        Section("Recorded lessons", "The voice, the sound and the size are chosen on the recording card.");
+        Folder(S.LessonFolder, path => S.LessonFolder = path);
+
         Section("Whiteboard and blackboard");
         Switch("Cover all monitors", S.BoardOnAllMonitors, on => S.BoardOnAllMonitors = on);
 
-        Section("Hotkeys", "Click a key, then press the new one. The first three work at any time, the last three while a replay or video is open, the rest only while drawing.");
+        Section("Hotkeys", "Click a key, then press the new one. The first five work at any time, the last three while a replay or video is open, the rest only while drawing.");
         _page.Children.Add(_keyMessage);
         ShowConflicts();
         foreach (Command c in Enum.GetValues<Command>()) KeyRow(c);
@@ -263,7 +266,7 @@ internal sealed class SettingsWindow : Window
         row.Children.Add(text);
         pick.Click += (_, _) =>
         {
-            var dialog = new OpenFolderDialog { Title = "Save pictures in" };
+            var dialog = new OpenFolderDialog { Title = "Save in" };
             if (dialog.ShowDialog(this) != true) return;
             text.Text = dialog.FolderName;
             changed(dialog.FolderName);
@@ -291,6 +294,8 @@ internal sealed class SettingsWindow : Window
         Command.Draw => "Draw (hold, or tap to keep on)",
         Command.Freeze => "Freeze the screen, or go back",
         Command.GhostMode => "Ghost Mode",
+        Command.Record => "Record a lesson: open, start, stop",
+        Command.PauseRecording => "Pause the recording, or go on",
         Command.Leave => "Stop drawing, or go back",
         Command.Area => "Area brush",
         Command.GroundCircle => "Ground circle",
