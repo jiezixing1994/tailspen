@@ -151,6 +151,9 @@ internal static partial class Native
     public static partial bool GetCursorPos(out POINT point);
 
     [LibraryImport("user32.dll")]
+    public static partial nint WindowFromPoint(POINT point);
+
+    [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);
 
     // --- Finding the window of a replay or video

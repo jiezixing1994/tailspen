@@ -66,8 +66,30 @@ internal sealed class RecorderCard : FloatingWindow
     private Settings S => _app.Settings;
     public bool IsRecording => _recorder is not null;
 
-    /// <summary>The last finished lesson, for the self-check.</summary>
+    // For the self-check
     internal Lesson? Last { get; private set; }
+    internal bool IsRunning => _face == Face.Running;
+    internal bool IsPaused => _recorder is { IsPaused: true };
+    internal TimeSpan Length => _recorder?.Length ?? TimeSpan.Zero;
+    internal string Message => _note.Text;
+
+    /// <summary>No window of this program that covers the screen is above it.</summary>
+    internal bool IsOnTop
+    {
+        get
+        {
+            Point p = _card.PointToScreen(new Point(_card.ActualWidth / 2, 4));
+            return Native.WindowFromPoint(new Native.POINT { X = (int)p.X, Y = (int)p.Y }) == Handle;
+        }
+    }
+
+    /// <summary>What the card looks like. Windows leaves it out of every copy of the screen.</summary>
+    internal System.Windows.Media.Imaging.BitmapSource Picture()
+    {
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(ActualWidth * 2), (int)(ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+        picture.Render((Visual)Content);
+        return Theme.Frozen(picture);
+    }
 
     // --- What the key and the toolbar button do
 
