@@ -49,7 +49,7 @@ internal sealed class SelfCheck
         {
             GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false, Videos = false,
             Recap = true, RecapFolder = files, ScreenshotSaves = true, ScreenshotFolder = files,
-            RecordMicrophone = "", LessonFolder = files, // the check never listens
+            RecordMicrophone = "", LessonFolder = files, // the check never listens, except for the pictures
         }, temporary: true);
         var check = new SelfCheck(app, toolbar, pictures) { _files = files };
         try
@@ -207,7 +207,12 @@ internal sealed class SelfCheck
         Ui(() => { (_app.Settings.RecorderX, _app.Settings.RecorderY) = (X(1), Y(0.55)); return 0; }); // over the white target
         PressAlt(RecordScan);
         Check("the recording card opens", Soon(() => card.IsVisible && !card.IsRecording));
-        if (_pictures is not null) SaveCard("recording-choices");
+        if (_pictures is not null)
+        {
+            if (SoundSource.Microphones() is [var first, ..]) Ui(() => { card.ChooseVoice(first.Id); return 0; });
+            Thread.Sleep(1500);
+            SaveCard("recording-choices");
+        }
         PressAlt(RecordScan);
         Check("the recording starts", Soon(() => card.IsRunning, 15), Ui(() => card.Message));
         Hold(() => Drag(0.1, 0.25, 0.4, 0.25));
@@ -238,7 +243,7 @@ internal sealed class SelfCheck
         if (_pictures is not null) File.Copy(file, Path.Combine(_pictures, "lesson.mp4"));
 
         Int32Rect m = Ui(Screens.All).First(m => _area.X >= m.X && _area.X < m.X + m.Width && _area.Y >= m.Y && _area.Y < m.Y + m.Height);
-        bool live = false, frozen = false, blue = false, cardSeen = false;
+        bool live = false, frozen = false, blue = false, cardSeen = false, frame = false;
         string colors = "";
         foreach (VideoPicture p in VideoPicture.Read(file, lesson.Length, TimeSpan.FromSeconds(0.2)))
         {
@@ -246,6 +251,7 @@ internal sealed class SelfCheck
             live |= Red(At(0.25, 0.25));
             frozen |= Red(At(0.25, 0.45));
             blue |= (At(0.5, 0.1) & 0xFF) > 200 && At(0.5, 0.1) >> 16 < 60;
+            frame |= p.At(0.0005, 0.5) is var c && c >> 16 > 200 && (c >> 8 & 0xFF) > 180 && (c & 0xFF) < 120;
             cardSeen |= At(0.9, 0.6) >> 16 < 200;
             colors += $" {At(0.25, 0.25):X6}";
         }
@@ -253,6 +259,7 @@ internal sealed class SelfCheck
         Check("the video shows marks on a frozen screen", frozen);
         Check("nothing from the pause is in the video", !blue);
         Check("the recording card is not in the video", !cardSeen);
+        if (frame) Note("  Windows draws a yellow frame around a recorded screen here, and a frozen screen keeps it."); // always so on Windows 10
 
         static bool Red(uint c) => c >> 16 > 170 && (c >> 8 & 0xFF) < 120 && (c & 0xFF) < 120;
     }

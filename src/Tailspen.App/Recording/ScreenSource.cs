@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
+using Windows.Security.Authorization.AppCapabilityAccess;
 
 namespace Tailspen.App.Recording;
 
@@ -12,7 +13,6 @@ internal sealed unsafe partial class ScreenSource : IDisposable
 {
     private static readonly Guid ItemMaker = new("3628e81b-3cac-4c60-b7f4-23ce0e0c3356");
     private static readonly Guid Item = new("79c3f95b-31f7-4ec2-a464-632ef5d30760");
-    private static readonly Guid Session3 = new("f2cdd966-22ae-5ea1-9596-3a289344c3be");
 
     private readonly Graphics _graphics;
     private readonly Direct3D11CaptureFramePool _pool;
@@ -92,12 +92,21 @@ internal sealed unsafe partial class ScreenSource : IDisposable
         return result;
     }
 
-    /// <summary>Windows 11 can leave out the yellow frame it draws around a recorded monitor. Older versions always draw it.</summary>
+    /// <summary>
+    /// Windows 11 can leave out the yellow frame it draws around a recorded monitor. Older versions always draw it. It is
+    /// not in the video, but a screen that is frozen while recording would keep it.
+    /// </summary>
     private static void HideBorder(GraphicsCaptureSession session)
     {
-        if (Marshal.QueryInterface(((WinRT.IWinRTObject)session).NativeObject.ThisPtr, in Session3, out nint newer) < 0) return;
-        ((delegate* unmanaged<nint, byte, int>)Com.Method(newer, 7))(newer, 0); // IsBorderRequired = false
-        Marshal.Release(newer);
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348)) return;
+        try
+        {
+            // Without asking first, Windows accepts the setting but ignores it.
+            Task<AppCapabilityAccessStatus> asked = GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless).AsTask();
+            if (asked.Wait(2000) && asked.Result != AppCapabilityAccessStatus.Allowed) Log.Write($"Windows keeps its frame around the recorded screen: {asked.Result}.");
+            session.IsBorderRequired = false;
+        }
+        catch (Exception e) { Log.Write("Windows keeps its frame around the recorded screen: " + e.Message); } // only looks
     }
 
     public void Dispose()

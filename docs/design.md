@@ -91,6 +91,30 @@ Windows keeps a list of what is playing, for the media keys. `WindowsMedia` read
 - **A length that grows as fast as time passes** is a live stream, which has no fixed time to tie marks to. It can be followed once it has stopped growing for a minute and is not at its end.
 - **Chromium shares nothing that has no sound,** or that never played with sound on.
 
+## Recording a lesson
+
+```
+ScreenSource (Windows Graphics Capture) ------------------> Recorder -> VideoFile (Media Foundation) -> Mp4Finisher
+SoundSource (WASAPI): microphone, computer -> SoundMixer -/
+```
+
+Everything comes with Windows 10 version 2004 and later. Nothing is shipped with the program. `Recorder` has a thread of its own, so a busy interface does not disturb it. `RecorderCard` is the whole interface.
+
+- **Time comes from the computer's clock,** never from counting. `RecordingTime` leaves out the pauses. If the computer cannot keep up, pictures are skipped. Media Foundation then repeats the one before, so the picture never runs ahead of the voice. Measured on GitHub's machine with a 2 second gap.
+- **Every sound packet carries the time it was heard.** `SoundMixer` puts it there. Sound devices have clocks that are slightly off, so now and then one frame is doubled or left out. Differences over 0.1 seconds count as a gap.
+- **Sound is written 0.25 seconds later than the picture,** because it arrives late.
+- **The file is written in pieces** (fragmented MP4, about three a second). Each has its own index, so a crash costs less than a second. An ordinary MP4 cannot be read without its last write.
+- **`Mp4Finisher` makes it ordinary, in place.** It adds one index at the end, flushes, and then a single 16-byte write turns everything before the index into video data. The video data is never copied, so this is quick for long lessons too. Before that write the file still works as pieces, so it can stop anywhere and be done again.
+- **`.unfinished.mp4`** marks a file that is being written. The next start finishes those (`LessonFiles.Rescue`).
+- **If writing fails or the monitor changes its size,** the file is finished and the recording goes on in another one. After a failure it uses Windows' own encoder instead of the graphics card's.
+- **A monitor that is unplugged ends the recording.** Another monitor is never recorded instead.
+- **The microphone has three choices:** not chosen, none, or one. Starting needs a choice, and a missing microphone counts as not chosen. One that cannot be opened stops the start. Otherwise a whole lesson could be recorded without its voice.
+- **The microphone is closed, not just ignored,** while paused or muted, and when the computer is locked. Only the user starts it again.
+- **Exact silence for 6 seconds gets a warning.** A working microphone always has a little noise. One that is switched off delivers zeros.
+- **A microphone is taken as one channel,** so a voice on one side of a stereo input is heard on both.
+- **Both recording keys work while the screenshot picker is open.** Nothing may keep a recording from stopping.
+- **`Com.Method`** calls Windows by place in its method table. The numbers follow the order in the Windows SDK headers. That avoids a library for a few dozen calls.
+
 ## Docking
 
 `Docking.cs` holds the geometry. The bar turns its *back* to an edge; icons grow and options open the other way. In the middle of the screen it uses the nearer side. If the screen is shorter than the bar, the bar is drawn smaller. Positions are physical pixels.
@@ -117,6 +141,7 @@ On GitHub's Windows machine all checks pass, and so did a run with real Chrome a
 - **Speed.** GitHub's machine misses the goal (95% of ink on screen within 30 ms) with up to 61 ms. Reading one pixel there already takes 16 ms, sometimes 29, and drawing without WPF or tailspen takes 32. So the goal cannot be met there. WPF adds up to one more screen refresh now and then. Our see-through sheet was no slower than an ordinary window.
 - **YouTube itself.** It did not play on that machine. Also what it shares during advertisements.
 - **League itself:** whether the player list is available in replays, how exactly a seek lands, and whether the reported length is the same every time.
+- **Recording with a real microphone, a graphics card's encoder, and next to League.** GitHub's machine has none of them. The voice was tested there with a made-up sound card (VB-Cable), with picture and sound within 0.05 seconds. Also how HDR monitors look, and whether Windows leaves out its yellow frame.
 - Several monitors with different scaling, and how fast tailspen quits.
 
 ## Later

@@ -46,6 +46,7 @@ jobs:
         run: |
           Remove-Item "$env:LOCALAPPDATA/tailspen" -Recurse -ErrorAction SilentlyContinue
           mkdir shots | Out-Null
+          Start-Process probe/out/probe.exe beep
           $p = Start-Process publish/tailspen.exe -ArgumentList '--self-check','self-check.txt',"$PWD/shots" -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill() }
           Get-Content shots/progress.txt

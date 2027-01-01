@@ -14,6 +14,8 @@ Open `tailspen.exe`. There is nothing to install. It is unsigned, so Windows may
 | Tap `` ` `` | Keep drawing on, tap again to stop |
 | Ctrl + `` ` `` | Freeze the screen to draw on a still, again to return |
 | Ctrl + Shift + `` ` `` | Hide or show the toolbar (Ghost Mode) |
+| Alt + 0 | Record a lesson: open the card, start, stop |
+| Alt + 9 | Pause the recording, or go on |
 | Esc | One step back toward the live screen |
 
 These work only while you draw, so they type normally the rest of the time:
@@ -68,6 +70,24 @@ While a replay or video is open, the toolbar has three more buttons.
 - A video needs sound. Chrome and Edge tell nothing about silent or muted ones. Turn the sound down in Windows instead.
 - Renaming a video file makes it a new video for tailspen.
 - Live streams are not followed. Replays only open until League's next patch.
+
+## Record a lesson
+
+One video with the screen, your drawings and your voice, to send to the person you coach.
+
+1. Press Alt + 0 or the camera button with the dot. A card opens at the top right. Drag it where you like.
+2. Choose your microphone and say something: the bar moves. Or choose **No voice**.
+3. Press Alt + 0 again, or **Start recording**. Talk, draw, freeze, change videos: everything on that screen is in the video.
+4. Alt + 9 pauses. The break is left out.
+5. Alt + 0 stops. The card offers **Play**, **Copy** (then paste the file into a chat or folder), **Folder** and **Delete**.
+
+- The card, the toolbar and the short notes are never in the video. The mouse pointer is. So is everything else on that screen, such as messages that pop up. Turn on Do Not Disturb in Windows first.
+- The microphone is open only while the card shows its level. Pausing and muting close it. Locking the computer pauses the recording until you go on.
+- **Sound from the computer** adds the sound of the replay or video. Wear headphones, or your microphone hears it again.
+- **Sharp** keeps small text readable. **Small** is for sending. The card shows the size while it grows. Chats often have a limit, and long lessons fit better on YouTube (unlisted) or a shared drive.
+- If the computer or tailspen stops in the middle, the lesson is saved up to that moment the next time tailspen starts.
+- Lessons are in `Videos\tailspen`. Settings can change that. They never leave your computer unless you send them.
+- Protected films (Netflix and others) come out black. Windows may draw a yellow frame around the screen while it is recorded. It is not in the video.
 
 ## Good to know
 

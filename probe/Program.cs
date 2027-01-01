@@ -21,11 +21,12 @@ static class P {
       raw.Opened.Wait(4000); var pl = new System.Media.SoundPlayer(new MemoryStream(Beep())); pl.Load(); for (int i = 0; i < 4; i++) { Thread.Sleep(1000); pl.Play(); } Thread.Sleep(1000); }
     Console.WriteLine($"raw loud packets {loud}: {string.Join(" ", parts)}");
     var r = new Recorder(new(new Native.POINT{X=50,Y=50}, mic, false, true, Path.GetFullPath("out4"))); r.Started.Wait(8000); Thread.Sleep(1000);
-    Console.WriteLine($"works {r.VoiceSource?.Works}"); Pwsh("Get-PnpDevice -FriendlyName '*Virtual Cable*' | Disable-PnpDevice -Confirm:$false"); Thread.Sleep(1500);
-    Console.WriteLine($"unplugged: works {r.VoiceSource?.Works} stuck {r.IsStuck}"); Pwsh("Get-PnpDevice -FriendlyName '*Virtual Cable*' | Enable-PnpDevice -Confirm:$false"); Thread.Sleep(4000);
+    Console.WriteLine($"works {r.VoiceSource?.Works}"); Pwsh("Stop-Service audiosrv -Force"); Thread.Sleep(1500);
+    Console.WriteLine($"unplugged: works {r.VoiceSource?.Works} stuck {r.IsStuck}"); Pwsh("Start-Service audiosrv"); Thread.Sleep(4000);
     Console.WriteLine($"plugged in: works {r.VoiceSource?.Works} length {r.Length}"); r.Stop(); Console.WriteLine($"{r.Finished.Result.Files.Count} files, {r.Finished.Result.Problem}");
   }
   [STAThread] static void Main(string[] args) {
+    if (args is ["beep"]) { var pl = new System.Media.SoundPlayer(new MemoryStream(Beep())); pl.Load(); for (int i = 0; i < 400; i++) { pl.Play(); Thread.Sleep(300); } return; }
     if (args.Length > 0) { Crash(args[0]); return; }
     var mics = SoundSource.Microphones();
     foreach (var m in mics) Console.WriteLine($"mic {m.Name} {m.Id}");

@@ -206,11 +206,12 @@ internal sealed class RecorderCard : FloatingWindow
         Watch();
     }
 
-    private void ChooseVoice(string id)
+    internal void ChooseVoice(string id)
     {
         S.RecordMicrophone = id;
         _problem = "";
         _app.ApplySettings();
+        ShowChoices();
         TryOut();
         Watch();
     }
@@ -413,7 +414,7 @@ internal sealed class RecorderCard : FloatingWindow
                 _dot.Fill = Theme.Brush(paused || stuck ? "Warning" : _face == Face.Running ? "Recording" : "Quiet");
                 _dot.Opacity = _face == Face.Running && !paused && DateTime.Now.Millisecond >= 600 ? 0.45 : 1;
                 _time.Text = _face switch { Face.Starting => "Starting", Face.Saving => "Saving", _ => Clock(r.Length) + (paused ? "  Paused" : "") };
-                _size.Text = _face == Face.Running && !paused ? Megabytes(r.Bytes) : "";
+                _size.Text = _face == Face.Running && !paused && r.Bytes > 0 ? Megabytes(r.Bytes) : "";
                 SoundSource? open = r.VoiceSource;
                 ShowLevel(open);
                 _level.Opacity = open is null ? 0.36 : 1;
