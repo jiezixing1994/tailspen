@@ -131,6 +131,8 @@ internal sealed class Controller : IDisposable
             case Command.Line: Tools.Select(Tool.Line); break;
             case Command.Box: Tools.Select(Tool.Box); break;
             case Command.Ellipse: Tools.Select(Tool.Ellipse); break;
+            case Command.GroundCircle: Tools.Select(Tool.GroundCircle); break;
+            case Command.GroundPath: Tools.Select(Tool.GroundPath); break;
             case Command.Text: Tools.Select(Tool.Text); break;
             case Command.Step: Tools.Select(Tool.Step); break;
             case Command.Eraser: Tools.Select(Tool.Eraser); break;
@@ -661,7 +663,8 @@ internal sealed class Controller : IDisposable
             Tools.EndFadeTime();
             // The user may have switched programs a moment ago, and the mark has to go to the right one.
             Replay.LookAgain(Now, pressed: true);
-            Session.PointerDown(p, Now);
+            w.Ink.ShowRing(null, 0);
+            Session.PointerDown(p, Now, GroundAt(p, w));
         };
         w.Moved += p =>
         {
@@ -670,6 +673,8 @@ internal sealed class Controller : IDisposable
             if (Session.ActiveStroke is { } stroke)
                 foreach (ScreenWindow each in InUse) each.Ink.UpdateStroke(stroke); // it can cross monitors
             if (Tools.Tool is Tool.Eraser or Tool.Area or Tool.Highlighter) w.Ink.ShowRing(p, Tools.Current.Size);
+            else if (Tools.Tool.IsOnGround() && Session.ActiveStroke is null && Session.IsDrawing)
+                w.Ink.ShowZone(GroundZone.Outline(GroundAt(p, w), Tools.Tool, p, p, Tools.Current.Size));
         };
         w.MouseGone += () => w.Ink.ShowRing(null, 0);
         w.Released += p =>
@@ -685,6 +690,10 @@ internal sealed class Controller : IDisposable
         };
         return w;
     }
+
+    /// <summary>The camera a zone drawn here has to match.</summary>
+    private GroundView GroundAt(InkPoint p, ScreenWindow w) => Session.Surface == Surface.Board ? GroundView.Flat :
+        GroundView.League(Replay.PictureAt(p) ?? new Area(w.Monitor.X, w.Monitor.Y, w.Monitor.Width, w.Monitor.Height));
 
     private void HideRings()
     {

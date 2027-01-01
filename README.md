@@ -27,9 +27,20 @@ These work only while you draw, so they type normally the rest of the time:
 | T, Shift + T | Text, numbered steps | 1 to 5 | Your saved presets |
 | G | Area brush | Shift + W, Shift + B | Whiteboard, blackboard |
 | V, B | Box, ellipse | Shift + S | Screenshot |
+| Shift + G | Ground circle | Shift + V | Ground path |
 | Mouse wheel | Size | Shift + D | Ring around the mouse |
 
 Hold Shift while drawing a line, box or ellipse to keep it straight, square or round. Every key can be changed in Settings.
+
+## Ground zones
+
+See-through circles and paths that look like they lie on the ground of the map.
+
+- **Circle:** press in the middle and drag out. The edge follows the mouse. A click places a circle of the set size; turn the wheel first to change it. The same size covers the same ground anywhere on the screen.
+- **Path:** drag from start to end. The wheel sets its width.
+- The eraser removes a zone at its edge, so you can rub out an arrow inside it.
+- The tilt fits League's normal camera, in a window or video that fills the screen. In a small video or with a free camera it is slightly off.
+- Zones lie over everything. They cannot go behind walls, champions or health bars, and do not follow the camera.
 
 ## League replays
 

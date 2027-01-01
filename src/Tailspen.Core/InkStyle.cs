@@ -1,6 +1,6 @@
 namespace Tailspen.Core;
 
-public enum Tool { Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, Text, Step, Eraser }
+public enum Tool { Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, GroundCircle, GroundPath, Text, Step, Eraser }
 
 /// <summary>What is drawn at the end of a pen line or arrow.</summary>
 public enum LineTip { None, Arrow, OpenArrow, DoubleArrow, Dot, Bar }
@@ -26,6 +26,9 @@ public static class ToolFacts
     /// <summary>Follows the hand point by point, rather than being stretched between two points.</summary>
     public static bool IsFreehand(this Tool tool) => tool is Tool.Pen or Tool.Highlighter or Tool.Area;
 
+    /// <summary>Lies on the ground of the map instead of flat on the screen.</summary>
+    public static bool IsOnGround(this Tool tool) => tool is Tool.GroundCircle or Tool.GroundPath;
+
     public static bool CanDash(this Tool tool) => tool is Tool.Pen or Tool.Arrow or Tool.Line or Tool.Box or Tool.Ellipse;
     public static bool CanHaveTip(this Tool tool) => tool is Tool.Pen or Tool.Arrow;
 
@@ -33,6 +36,8 @@ public static class ToolFacts
     {
         Tool.Highlighter => (8, 80, 28),
         Tool.Area => (20, 300, 90),
+        Tool.GroundCircle => (40, 1200, 260),
+        Tool.GroundPath => (20, 400, 110),
         Tool.Text => (12, 160, 36),
         Tool.Step => (20, 140, 48),
         Tool.Eraser => (8, 160, 30),
@@ -42,6 +47,8 @@ public static class ToolFacts
     public static string Name(this Tool tool) => tool switch
     {
         Tool.Area => "Area brush",
+        Tool.GroundCircle => "Ground circle",
+        Tool.GroundPath => "Ground path",
         Tool.Step => "Numbered steps",
         _ => tool.ToString(),
     };

@@ -37,6 +37,20 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
 - **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. The League client does not take part, so replays there are not paused.
 
+## Ground zones
+
+`GroundZone.cs` holds all of it. A zone keeps the `GroundView` it was drawn under: the middle of the picture, the distance from the eye to it, and the tilt. The outline is made on a flat ground and projected to the screen. Drawing, the eraser and the monitor check use that one outline.
+
+- **56 degrees down and a 40 degree view from top to bottom** are League's normal camera. Riot does not publish them. They come from two independent open replay tools, and a ring League itself drew in a screenshot fits within 3% (there is a test for it).
+- **No zoom is needed.** League zooms by moving the camera, which scales the picture but keeps the shape of a circle.
+- **Sizes are lengths on the ground,** given as pixels in the middle of the picture. So one size covers the same ground everywhere and looks smaller at the top.
+- **The picture** is League's window if its replay is in view and holds the mouse, otherwise the monitor. `TopWindow.Area` includes a title bar, and a video inside a page is smaller than the monitor, so zones are slightly off there. A board has no ground: `GroundView.Flat`.
+- **Under 6 pixels of movement is a click.** A hand never holds the mouse quite still.
+- **Shift does not straighten zones,** because Shift picks the tool and may still be down.
+- **The eraser takes only the edge,** as with boxes. Rubbing out an arrow must not take the zone around it.
+- **Only files with a zone are format 2.** An older tailspen leaves those alone and can still use the others. Settings have no such number: an older tailspen does not know the new tools, keeps the file as `settings.broken.json` and starts with its defaults.
+- **The tilt is saved with each mark,** so League's real camera (`/replay/render`) can be used later without changing the files.
+
 ## Replays
 
 ```

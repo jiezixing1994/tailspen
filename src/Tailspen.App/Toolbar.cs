@@ -47,7 +47,7 @@ internal sealed class Toolbar : FloatingWindow
     private DockEdge? _dragEdge;
     private (DockEdge Back, double Fit)? _shaped;
     private bool _dragged;
-    private Tool _lastShape = Tool.Box;
+    private Tool _lastShape = Tool.Box, _lastZone = Tool.GroundCircle;
 
     private sealed record Item(Border Face, FrameworkElement? Icon, Func<bool> IsOn, Func<bool> IsEnabled, Ellipse? InkDot, bool ForReplay);
 
@@ -90,7 +90,8 @@ internal sealed class Toolbar : FloatingWindow
     public static Geometry IconOf(Tool tool) => tool switch
     {
         Tool.Pen => Icons.Pen, Tool.Highlighter => Icons.Highlighter, Tool.Area => Icons.Area, Tool.Arrow => Icons.Arrow, Tool.Line => Icons.Line,
-        Tool.Box => Icons.Box, Tool.Ellipse => Icons.Ellipse, Tool.Text => Icons.Text, Tool.Step => Icons.Step, _ => Icons.Eraser,
+        Tool.Box => Icons.Box, Tool.Ellipse => Icons.Ellipse,
+        Tool.GroundCircle => Icons.GroundCircle, Tool.GroundPath => Icons.GroundPath, Tool.Text => Icons.Text, Tool.Step => Icons.Step, _ => Icons.Eraser,
     };
 
     // --- Contents
@@ -105,6 +106,7 @@ internal sealed class Toolbar : FloatingWindow
         AddTool(Tool.Area, Command.Area);
         AddTool(Tool.Arrow, Command.Arrow);
         Button(Icons.Shapes, "Shapes", Command.Box, () => PickTool(_lastShape, IsShape(_app.Tools.Tool)), () => s.IsDrawing && IsShape(_app.Tools.Tool), ink: true);
+        Button(Icons.GroundCircle, "Ground zones", Command.GroundCircle, () => PickTool(_lastZone, _app.Tools.Tool.IsOnGround()), () => s.IsDrawing && _app.Tools.Tool.IsOnGround(), ink: true);
         AddTool(Tool.Text, Command.Text);
         AddTool(Tool.Step, Command.Step);
         AddTool(Tool.Eraser, Command.Eraser);
@@ -250,6 +252,7 @@ internal sealed class Toolbar : FloatingWindow
             Untuck();
         }
         if (IsShape(_app.Tools.Tool)) _lastShape = _app.Tools.Tool;
+        if (_app.Tools.Tool.IsOnGround()) _lastZone = _app.Tools.Tool;
         _colorDot.Fill = Theme.Ink(_app.Settings.Color);
         _colorDot.Stroke = Theme.Brush("Quiet");
         foreach (Item i in _items)

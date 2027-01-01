@@ -81,7 +81,7 @@ public sealed class ReplayFileTests : IDisposable
     public void A_file_from_a_newer_version_is_not_touched()
     {
         string path = Path.Combine(_folder, "abc-1.json");
-        File.WriteAllText(path, """{"Format":2,"Marks":"something new"}""");
+        File.WriteAllText(path, """{"Format":3,"Marks":"something new"}""");
         Assert.ThrowsAny<IOException>(() => ReplayFiles.Load(path));
         Assert.True(File.Exists(path));
     }

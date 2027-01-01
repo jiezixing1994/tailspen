@@ -7,7 +7,7 @@ namespace Tailspen.Core;
 public enum Command
 {
     Draw, Freeze, GhostMode,
-    Leave, Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, Text, Step, Eraser,
+    Leave, Pen, Highlighter, Area, Arrow, Line, Box, Ellipse, GroundCircle, GroundPath, Text, Step, Eraser,
     Undo, Redo, Clear, PreviousColor, NextColor, FadeOnOff, FadeTime,
     Preset1, Preset2, Preset3, Preset4, Preset5,
     Whiteboard, Blackboard, Screenshot, Halo,
@@ -124,6 +124,7 @@ public sealed class Settings
         [Command.FadeOnOff] = new(0x20), [Command.FadeTime] = new(0x21), [Command.Area] = new(0x22),
         [Command.Undo] = new(0x2C), [Command.Redo] = new(0x2D), [Command.Clear] = new(0x2E),
         [Command.Box] = new(0x2F), [Command.Ellipse] = new(0x30),
+        [Command.GroundCircle] = new(0x22, Shift: true), [Command.GroundPath] = new(0x2F, Shift: true),
         [Command.Preset1] = new(0x02), [Command.Preset2] = new(0x03), [Command.Preset3] = new(0x04), [Command.Preset4] = new(0x05), [Command.Preset5] = new(0x06),
         [Command.Whiteboard] = new(0x11, Shift: true), [Command.Blackboard] = new(0x30, Shift: true),
         [Command.Screenshot] = new(0x1F, Shift: true), [Command.Halo] = new(0x20, Shift: true),
@@ -165,12 +166,18 @@ public sealed class Settings
 
         Keys ??= [];
         foreach ((Command command, KeyChoice key) in DefaultKeys)
-            if (!Keys.TryGetValue(command, out KeyChoice chosen) || chosen.ScanCode == 0) Keys[command] = key;
+            if (!Keys.TryGetValue(command, out KeyChoice chosen) || chosen.ScanCode == 0)
+                Keys[command] = Keys.ContainsValue(key) ? FreeKeyLike(key) : key; // the user may have given a new tool's key to another one
 
         ScreenshotFolder = OrDefault(ScreenshotFolder, Environment.SpecialFolder.MyPictures);
         RecapFolder = OrDefault(RecapFolder, Environment.SpecialFolder.MyDocuments);
         return this;
 
+        KeyChoice FreeKeyLike(KeyChoice key)
+        {
+            KeyChoice[] others = [key with { Alt = true }, key with { Ctrl = true }, key with { Ctrl = true, Alt = true }];
+            return others.FirstOrDefault(k => !Keys.ContainsValue(k), key);
+        }
         static double RepairFade(double s) => double.IsFinite(s) ? Math.Clamp(s, MinFade, MaxFade) : 3;
         static string OrDefault(string? path, Environment.SpecialFolder parent) =>
             string.IsNullOrWhiteSpace(path) ? Path.Combine(Environment.GetFolderPath(parent), "tailspen") : path;

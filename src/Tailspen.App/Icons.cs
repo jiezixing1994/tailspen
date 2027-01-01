@@ -32,6 +32,8 @@ internal static class Icons
     public static readonly Geometry Line = Build([new("M5 19 19 5", 3.4, false)]);
     public static readonly Geometry Box = Build([new("M4.5 5.5h15v13h-15z", 2.8, false)]);
     public static readonly Geometry Ellipse = Build([new(Circle(12, 12, 7.8), 2.8, false)]);
+    public static readonly Geometry GroundCircle = Build([new("M7.4 13.2C4.6 13.9 2.8 15.2 2.8 16.7c0 2.5 4.1 4.4 9.2 4.4s9.2-1.9 9.2-4.4c0-1.5-1.8-2.8-4.6-3.5", 2.6, false), new("M12 16.6C9.3 12.9 7.9 10.5 7.9 8a4.1 4.1 0 0 1 8.2 0c0 2.5-1.4 4.9-4.1 8.6z", 1.4)], [new(Circle(12, 7.9, 1.8))]);
+    public static readonly Geometry GroundPath = Build([new("M9.6 5h4.8L21 19H3z", 1.8)], [new("M12 7.4v2M12 12v3.2", 1.9, false)]);
     public static readonly Geometry Text = Build([new("M4.4 4h15.2v4.4h-2.2V6.9h-3.6v10.9h1.9V20H8.3v-2.2h1.9V6.9H6.6v1.5H4.4z", 1.2)]);
     public static readonly Geometry Step = Build([new(Circle(12, 12, 9.4))], [new("M9.6 9.2 12.6 7v10", 2.4, false)]);
     public static readonly Geometry Eraser = Build(

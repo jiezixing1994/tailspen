@@ -202,7 +202,8 @@ public sealed class InkSession
     // --- Marks
 
     /// <param name="at">Where the mouse button went down.</param>
-    public void PointerDown(InkPoint at, TimeSpan now)
+    /// <param name="ground">The camera of the picture there, for zones. A board never has a ground.</param>
+    public void PointerDown(InkPoint at, TimeSpan now, GroundView? ground = null)
     {
         if (!IsDrawing || IsBusy) return;
         _mouseUsed = true;
@@ -221,7 +222,11 @@ public sealed class InkSession
                 ActiveStroke = new Stroke(_nextId++, Style, at, now) { Number = next, From = Document.Time };
                 break;
             default:
-                ActiveStroke = new Stroke(_nextId++, Style, at, now) { From = Document.Time };
+                ActiveStroke = new Stroke(_nextId++, Style, at, now)
+                {
+                    From = Document.Time,
+                    Ground = !Style.Tool.IsOnGround() ? null : Surface == Surface.Board ? GroundView.Flat : ground ?? GroundView.Flat,
+                };
                 break;
         }
         Changed?.Invoke();

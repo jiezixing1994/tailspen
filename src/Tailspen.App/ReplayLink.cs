@@ -75,6 +75,10 @@ internal sealed class ReplayLink : IDisposable
     /// <summary>New marks belong to the replay or video right now.</summary>
     public bool IsKeeping => _session.LiveInk.IsReplay;
 
+    /// <summary>League's window, if its replay is in view there. A browser's window says little about where its video is.</summary>
+    public Area? PictureAt(InkPoint p) =>
+        _view == _league && _view?.Drawings?.Window is { } w && p.X >= w.X && p.Y >= w.Y && p.X < w.X + w.Width && p.Y < w.Y + w.Height ? w : null;
+
     public string LeagueStatus => StatusOf(_league);
     public string VideoStatus => StatusOf(_videos);
 

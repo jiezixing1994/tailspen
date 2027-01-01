@@ -292,6 +292,8 @@ internal sealed class SettingsWindow : Window
         Command.GhostMode => "Ghost Mode",
         Command.Leave => "Stop drawing, or go back",
         Command.Area => "Area brush",
+        Command.GroundCircle => "Ground circle",
+        Command.GroundPath => "Ground path",
         Command.Step => "Numbered steps",
         Command.PreviousColor => "Previous color",
         Command.NextColor => "Next color",
