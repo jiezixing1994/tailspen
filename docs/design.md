@@ -67,7 +67,7 @@ The last frozen drawing and the marks on both boards survive a crash, a restart 
 - **Pictures first, then the file that names them, swapped in.** Each is flushed to the disk. Whatever moment tailspen ends at, the drawing before or the new one is there, never a part.
 - **One thread below normal priority does the saving.** Only the newest state of each drawing waits. A failed save is tried again until it works, after the others. After five failures in a row the user is told.
 - **The marks are read before the windows open,** so a board can never open without them. The pictures are read when Alt + ` is pressed.
-- **Damaged files, and those of a newer tailspen, are moved** with their pictures to a folder `broken` or `newer` inside `kept`, never written over.
+- **Damaged files, and those of a newer tailspen, are moved** with their pictures to a new folder inside `kept`, such as `broken 2027-01-01 093000`, never written over. So is one that another program kept closed at the start, once there is a new drawing to save.
 - **Not kept:** undo steps from before the restart, and ink on the live screen, which means nothing over another picture. Marks on replays and videos have their own files.
 - **It can be switched off** in Settings, Freeze and screenshots. That deletes the files, except those set aside as above. The drawing still comes back until tailspen closes. Clearing a drawing that was brought back deletes it too. The files never leave the computer.
 

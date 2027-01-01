@@ -42,6 +42,9 @@ public sealed class KeptDrawings : IDisposable
     private readonly Dictionary<string, Job> _waiting = [];
     private readonly HashSet<string> _unread = []; // there, but could not be read
     private readonly Dictionary<string, int> _failures = []; // in a row
+    private readonly Dictionary<string, long> _tried = []; // when, as a count
+    private string? _picturesTo; // where pictures that could not be moved yet belong
+    private long _tries;
     private bool _working, _hurry, _closed;
 
     /// <param name="log">Called on any thread.</param>
@@ -109,18 +112,27 @@ public sealed class KeptDrawings : IDisposable
         }
     }
 
-    /// <summary>Nothing is thrown away because this version cannot use it: it moves to a folder of its own, with its pictures.</summary>
+    /// <summary>
+    /// Nothing is thrown away because this version cannot use it: it moves to a new folder, with its pictures. The
+    /// drawing itself goes first, because that is the file another program may be holding.
+    /// </summary>
     private void SetAside(string name, string place)
     {
-        string folder = Path.Combine(_folder, place);
-        _log($"A kept drawing was set aside ({name}): {folder}");
+        string folder = Path.Combine(_folder, $"{place} {DateTime.Now:yyyy-MM-dd HHmmss}");
         Directory.CreateDirectory(folder);
-        if (name == Frozen)
-        {
-            foreach (string old in PicturesIn(folder)) File.Delete(old);
-            foreach (string picture in PicturesIn(_folder)) File.Move(picture, Path.Combine(folder, Path.GetFileName(picture)));
-        }
-        File.Move(PathOf(name), Path.Combine(folder, name + ".json"), overwrite: true); // last, so that a second try finds it
+        File.Move(PathOf(name), Path.Combine(folder, name + ".json"));
+        _log($"A kept drawing was set aside ({name}): {folder}");
+        if (name != Frozen) return;
+        _picturesTo = folder;
+        MovePictures();
+    }
+
+    /// <summary>The pictures of a drawing that was set aside. Does nothing if they are all there.</summary>
+    private void MovePictures()
+    {
+        if (_picturesTo is not { } folder) return;
+        foreach (string picture in PicturesIn(_folder)) File.Move(picture, Path.Combine(folder, Path.GetFileName(picture)));
+        _picturesTo = null;
     }
 
     private static string[] PicturesIn(string folder) => Directory.GetFiles(folder, Frozen + "-*.png");
@@ -185,9 +197,10 @@ public sealed class KeptDrawings : IDisposable
             {
                 while (_waiting.Count == 0 && !_closed) Monitor.Wait(_lock);
                 // One that cannot be saved must not hold up the others, so it comes last.
-                if (!_closed && _waiting.Keys.All(n => _failures.GetValueOrDefault(n) > 0)) Monitor.Wait(_lock, _hurry ? TimeSpan.FromMilliseconds(100) : RetryAfter);
+                if (!_closed && _waiting.Keys.All(_failures.ContainsKey)) Monitor.Wait(_lock, _hurry ? TimeSpan.FromMilliseconds(100) : RetryAfter);
                 if (_closed) return;
-                (name, job) = _waiting.MinBy(w => _failures.GetValueOrDefault(w.Key));
+                (name, job) = _waiting.OrderBy(w => _failures.ContainsKey(w.Key)).ThenBy(w => _tried.GetValueOrDefault(w.Key)).First();
+                _tried[name] = ++_tries;
                 _waiting.Remove(name);
                 _working = true;
             }
@@ -213,6 +226,7 @@ public sealed class KeptDrawings : IDisposable
         try
         {
             string path = PathOf(name);
+            if (name == Frozen) MovePictures();
             if (_unread.Contains(name))
             {
                 if (File.Exists(path)) SetAside(name, "unread");

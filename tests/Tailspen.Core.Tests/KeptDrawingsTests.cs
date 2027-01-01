@@ -30,6 +30,7 @@ public sealed class KeptDrawingsTests : IDisposable
         [.. Enumerable.Range(0, count).Select(i => new Stroke(i, new InkStyle(Tool.Pen, 0xFF0000, 6, TimeSpan.FromSeconds(3)), [new(i, 1), new(20, 30.5)], new(20, 30.5), default, null))];
 
     private string PictureOf(KeptFrozen frozen) => File.ReadAllText(Path.Combine(_folder, frozen.Screens.Single().File!));
+    private string Aside(string place) => Directory.GetDirectories(_folder, place + " *").Single();
     private string[] PicturesOnDisk => Directory.GetFiles(_folder, "*.png");
 
     [Fact]
@@ -136,11 +137,33 @@ public sealed class KeptDrawingsTests : IDisposable
         File.WriteAllText(Path.Combine(_folder, "frozen-1.png"), "old");
         KeptDrawings kept = Open();
         Assert.Null(kept.LoadFrozen());
-        Assert.Equal(text, File.ReadAllText(Path.Combine(_folder, place, "frozen.json")));
+        Assert.Equal(text, File.ReadAllText(Path.Combine(Aside(place), "frozen.json")));
         kept.KeepFrozen(Marks(1), [Screen("A")], []);
         Assert.True(kept.Flush(Long));
         Assert.NotNull(Open().LoadFrozen());
-        Assert.Equal("old", File.ReadAllText(Path.Combine(_folder, place, "frozen-1.png")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(Aside(place), "frozen-1.png")));
+    }
+
+    [Fact]
+    public void A_picture_that_cannot_be_moved_at_once_is_not_lost()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(Path.Combine(_folder, "frozen.json"), "{ damaged");
+        File.WriteAllText(Path.Combine(_folder, "frozen-1.png"), "one");
+        File.WriteAllText(Path.Combine(_folder, "frozen-2.png"), "two");
+        // The second picture cannot move: something with its name is there already, in every folder of these seconds.
+        string[] blocked = [.. Enumerable.Range(0, 4).Select(i => Path.Combine(_folder, $"broken {DateTime.Now.AddSeconds(i):yyyy-MM-dd HHmmss}", "frozen-2.png"))];
+        foreach (string path in blocked) Directory.CreateDirectory(path);
+        KeptDrawings kept = Open();
+        Assert.Null(kept.LoadFrozen());
+        kept.KeepFrozen(Marks(1), [Screen("A")], []);
+        Assert.False(kept.Flush(TimeSpan.FromMilliseconds(300)));
+        foreach (string path in blocked) Directory.Delete(path);
+        Assert.True(kept.Flush(Long));
+        string aside = Path.GetDirectoryName(Directory.GetFiles(_folder, "frozen.json", SearchOption.AllDirectories).Single(p => Path.GetDirectoryName(p) != _folder))!;
+        Assert.Equal("one", File.ReadAllText(Path.Combine(aside, "frozen-1.png")));
+        Assert.Equal("two", File.ReadAllText(Path.Combine(aside, "frozen-2.png")));
+        Assert.Equal("A", PictureOf(Open().LoadFrozen()!));
     }
 
     [Fact]
