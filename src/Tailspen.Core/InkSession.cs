@@ -1,0 +1,304 @@
+namespace Tailspen.Core;
+
+public enum Surface { Live, Frozen, Board }
+
+public enum BoardColor { White, Black }
+
+public enum InputMode
+{
+    /// <summary>Clicks go to the app underneath.</summary>
+    Pointer,
+    /// <summary>Drawing for as long as the draw key is down.</summary>
+    Held,
+    /// <summary>Drawing until switched off.</summary>
+    Latched,
+}
+
+/// <summary>
+/// The only copy of the drawing state. Windows and hotkeys call in; <see cref="Changed"/> tells them to
+/// redraw. It knows nothing about Windows and is given the time, so every sequence can be tested.
+/// </summary>
+/// <remarks>Rules: the transition table in docs/design.md. Not thread-safe; use the interface thread.</remarks>
+public sealed class InkSession
+{
+    /// <summary>A release sooner than this is a tap, unless the mouse was used meanwhile.</summary>
+    public static readonly TimeSpan TapLimit = TimeSpan.FromMilliseconds(250);
+
+    private readonly Dictionary<BoardColor, InkDocument> _boards = new()
+    {
+        [BoardColor.White] = new(fades: false),
+        [BoardColor.Black] = new(fades: false),
+    };
+    private long _nextId;
+
+    private TimeSpan? _keyDownAt;
+    private bool _keyWasDrawing;   // drawing was already on when the key went down
+    private bool _mouseUsed;       // the mouse was used while the key was down, so it is a hold
+    private bool _leaveWhenIdle;   // go to pointer, or off a frozen screen or board, once the mark is finished
+    private bool _frozenUnderBoard;
+
+    public event Action? Changed;
+
+    public Surface Surface { get; private set; } = Surface.Live;
+    public BoardColor Board { get; private set; }
+    public InputMode Mode { get; private set; } = InputMode.Pointer;
+
+    /// <summary>What the next mark will look like. The tool in it decides what a press of the mouse does.</summary>
+    public InkStyle Style { get; set; } = new(Tool.Pen, 0xFF3B30, 6, TimeSpan.FromSeconds(3));
+
+    /// <summary>The mark under the mouse button right now.</summary>
+    public Stroke? ActiveStroke { get; private set; }
+
+    /// <summary>The eraser is under the mouse button right now.</summary>
+    public bool IsErasing { get; private set; }
+
+    /// <summary>Where text is being typed, or null.</summary>
+    public InkPoint? TypingAt { get; private set; }
+
+    public InkDocument LiveInk { get; } = new(fades: true);
+    public InkDocument FrozenInk { get; private set; } = new(fades: false);
+    public InkDocument BoardInk => _boards[Board];
+    public InkDocument Document => Surface switch { Surface.Live => LiveInk, Surface.Frozen => FrozenInk, _ => BoardInk };
+
+    /// <summary>A frozen screen exists, whether or not a board covers it.</summary>
+    public bool HasFrozenScreen => Surface == Surface.Frozen || Surface == Surface.Board && _frozenUnderBoard;
+
+    /// <summary>True when the mouse belongs to tailspen. A frozen screen or board always draws.</summary>
+    public bool IsDrawing => Surface != Surface.Live || Mode != InputMode.Pointer;
+
+    private bool IsBusy => ActiveStroke is not null || IsErasing || TypingAt is not null;
+
+    // --- Input mode
+
+    public void DrawKeyDown(TimeSpan now)
+    {
+        if (Surface != Surface.Live) return;
+        _keyDownAt = now;
+        _keyWasDrawing = Mode != InputMode.Pointer;
+        _mouseUsed = IsBusy;
+        _leaveWhenIdle = false;
+        if (!_keyWasDrawing) Mode = InputMode.Held;
+        Changed?.Invoke();
+    }
+
+    public void DrawKeyUp(TimeSpan now)
+    {
+        // Null if the press was cancelled by freezing, Esc or a monitor change.
+        if (_keyDownAt is not { } downAt) return;
+        _keyDownAt = null;
+
+        bool tap = !_mouseUsed && now - downAt < TapLimit;
+        if (tap && !_keyWasDrawing) Mode = InputMode.Latched;
+        else LeaveWhenIdle(now);
+        Changed?.Invoke();
+    }
+
+    /// <summary>The mouse wheel turned. Counts as using the mouse, so releasing the draw key ends a hold.</summary>
+    public void MouseUsed() => _mouseUsed = true;
+
+    /// <summary>Turns drawing on or off from the toolbar.</summary>
+    public void SetDrawing(bool on, TimeSpan now)
+    {
+        if (on && Surface == Surface.Live)
+        {
+            _leaveWhenIdle = false;
+            Mode = InputMode.Latched;
+        }
+        else if (!on)
+        {
+            _keyDownAt = null;
+            LeaveWhenIdle(now);
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Esc. Leaves a board or frozen screen, otherwise stops drawing.</summary>
+    public void Escape(TimeSpan now) => SetDrawing(false, now);
+
+    // --- Surfaces
+
+    /// <summary>Freezes. Live marks move across, stop fading and can still be undone.</summary>
+    public void Freeze(TimeSpan now)
+    {
+        if (Surface != Surface.Live) return;
+        ResetInput(now);
+        LiveInk.Expire(now);
+        FrozenInk = new InkDocument(fades: false);
+        foreach (Stroke s in LiveInk.TakeAll()) FrozenInk.Add(s, now);
+        Surface = Surface.Frozen;
+        Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Opens a board, switches to the other color, or closes it if it is already open. Each board keeps
+    /// its own marks until they are cleared.
+    /// </summary>
+    public void ToggleBoard(BoardColor color, TimeSpan now)
+    {
+        if (Surface == Surface.Board && Board == color)
+        {
+            SetDrawing(false, now);
+            return;
+        }
+        ResetInput(now);
+        if (Surface != Surface.Board)
+        {
+            _frozenUnderBoard = Surface == Surface.Frozen;
+            LiveInk.Expire(now);
+            LiveInk.Pause();
+        }
+        Surface = Surface.Board;
+        Board = color;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Monitors changed, the PC locked, or it slept: return to the one state that is always safe.</summary>
+    public void EnvironmentChanged(TimeSpan now)
+    {
+        ResetInput(now);
+        Changed?.Invoke(); // a mark cut short still belongs to the screen being left
+        while (Surface != Surface.Live) LeaveSurface(now);
+        Changed?.Invoke();
+    }
+
+    // --- Marks
+
+    /// <param name="at">Where the mouse button went down.</param>
+    public void PointerDown(InkPoint at, TimeSpan now)
+    {
+        if (!IsDrawing || IsBusy) return;
+        _mouseUsed = true;
+        switch (Style.Tool)
+        {
+            case Tool.Eraser:
+                IsErasing = true;
+                Document.Erase(at, Style.Size);
+                break;
+            case Tool.Text:
+                TypingAt = at;
+                break;
+            case Tool.Step:
+                int next = Document.Strokes.Select(s => s.Number).DefaultIfEmpty().Max() + 1;
+                ActiveStroke = new Stroke(_nextId++, Style, at, now) { Number = next };
+                break;
+            default:
+                ActiveStroke = new Stroke(_nextId++, Style, at, now);
+                break;
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Raises <see cref="Changed"/> only if marks were erased, because it runs hundreds of times a second.</summary>
+    public void PointerMove(InkPoint at, TimeSpan now, bool straight = false)
+    {
+        if (IsErasing)
+        {
+            if (Document.Erase(at, Style.Size)) Changed?.Invoke();
+        }
+        else ActiveStroke?.Extend(at, now, straight);
+    }
+
+    public void PointerUp(TimeSpan now)
+    {
+        if (ActiveStroke is null && !IsErasing) return;
+        FinishMark(now);
+        FinishLeaving(now);
+    }
+
+    /// <param name="end">Bottom right of the text as measured on screen, so the eraser can find it.</param>
+    public void FinishTyping(string text, InkPoint end, TimeSpan now)
+    {
+        if (TypingAt is not { } at) return;
+        TypingAt = null;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            var stroke = new Stroke(_nextId++, Style with { Tool = Tool.Text }, at, now) { Text = text };
+            stroke.Finish(end);
+            Document.Add(stroke, now);
+        }
+        FinishLeaving(now);
+    }
+
+    public void Undo(TimeSpan now) { if (!IsBusy && Document.Undo(now)) Changed?.Invoke(); }
+    public void Redo(TimeSpan now) { if (!IsBusy && Document.Redo(now)) Changed?.Invoke(); }
+
+    public void Clear(TimeSpan now)
+    {
+        if (IsBusy) return;
+        Document.Clear();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Removes marks whose time is up.</summary>
+    public void Tick(TimeSpan now) { if (LiveInk.Expire(now)) Changed?.Invoke(); }
+
+    // --- Shared steps
+
+    /// <summary>
+    /// Leaves, but not in the middle of a mark. Letting the app underneath receive the mouse while the
+    /// button is still down would give it a release without a press.
+    /// </summary>
+    private void LeaveWhenIdle(TimeSpan now)
+    {
+        _leaveWhenIdle = true;
+        if (!IsBusy) LeaveIfAsked(now);
+    }
+
+    /// <summary>Reports the finished mark before leaving, so a frozen screen is complete when it is saved.</summary>
+    private void FinishLeaving(TimeSpan now)
+    {
+        Changed?.Invoke();
+        if (!_leaveWhenIdle) return;
+        LeaveIfAsked(now);
+        Changed?.Invoke();
+    }
+
+    private void LeaveIfAsked(TimeSpan now)
+    {
+        if (!_leaveWhenIdle) return;
+        _leaveWhenIdle = false;
+        if (Surface == Surface.Live) Mode = InputMode.Pointer;
+        else LeaveSurface(now);
+    }
+
+    /// <summary>Goes one surface down: board to what it covered, frozen to live. Always arrives in pointer mode.</summary>
+    private void LeaveSurface(TimeSpan now)
+    {
+        if (Surface == Surface.Board && _frozenUnderBoard)
+        {
+            Surface = Surface.Frozen;
+        }
+        else
+        {
+            if (Surface == Surface.Board) LiveInk.Resume(now);
+            else FrozenInk = new InkDocument(fades: false);
+            Surface = Surface.Live;
+        }
+        _frozenUnderBoard = false;
+        Mode = InputMode.Pointer;
+    }
+
+    private void ResetInput(TimeSpan now)
+    {
+        FinishMark(now);
+        TypingAt = null;
+        _keyDownAt = null;
+        _leaveWhenIdle = false;
+        Mode = InputMode.Pointer;
+    }
+
+    private void FinishMark(TimeSpan now)
+    {
+        if (IsErasing)
+        {
+            IsErasing = false;
+            Document.EndErase();
+        }
+        if (ActiveStroke is { } s)
+        {
+            ActiveStroke = null;
+            s.Finish();
+            Document.Add(s, now);
+        }
+    }
+}

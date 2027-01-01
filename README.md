@@ -1,1 +1,54 @@
 # tailspen
+
+Draw on the screen while you coach. Works over replays, videos and web pages on Windows.
+
+## Start
+
+Open `tailspen.exe`. There is nothing to install. It is unsigned, so Windows may warn the first time: choose **More info**, then **Run anyway**. Its icon sits near the clock; quit from there.
+
+## Draw
+
+| Key | What it does |
+| --- | --- |
+| Hold `` ` `` (above Tab) | Draw until you let go |
+| Tap `` ` `` | Keep drawing on, tap again to stop |
+| Ctrl + `` ` `` | Freeze the screen to draw on a still, again to return |
+| Ctrl + Shift + `` ` `` | Hide or show the toolbar (Ghost Mode) |
+| Esc | One step back toward the live screen |
+
+These work only while you draw, so they type normally the rest of the time:
+
+| Key | Tool | Key | Action |
+| --- | --- | --- | --- |
+| Q | Pen | Z, X, C | Undo, redo, clear |
+| W | Highlighter | A, S | Previous, next color |
+| E, Shift + E | Arrow, line | D | Fading on or off |
+| R | Eraser | F, then mouse wheel | Fade time, 1 to 60 seconds |
+| T, Shift + T | Text, numbered steps | 1 to 5 | Your saved presets |
+| G | Area brush | Shift + W, Shift + B | Whiteboard, blackboard |
+| V, B | Box, ellipse | Shift + S | Screenshot |
+| Mouse wheel | Size | Shift + D | Ring around the mouse |
+
+Hold Shift while drawing a line, box or ellipse to keep it straight, square or round. Every key can be changed in Settings.
+
+## Good to know
+
+- Marks fade on the live screen and stay on a frozen one.
+- Click the tool you are using to see its size, color, line and presets.
+- Drag the toolbar to any edge. It stands upright at the left and right, and tucks away until the mouse reaches it. In the middle of the screen it stays open.
+- **Lesson recap** (Settings) saves every frozen drawing to a folder for the day.
+- Full-screen games must run in borderless or windowed mode for ink to show.
+- **Run self-check** in the menu near the clock tests tailspen on your computer in a minute or two and opens a report.
+
+Settings and the log are in `%LOCALAPPDATA%\tailspen`. tailspen never uses the internet.
+
+## Build
+
+Needs the .NET 10 SDK.
+
+```
+dotnet test tests/Tailspen.Core.Tests
+dotnet publish src/Tailspen.App -c Release -o publish
+```
+
+How it works and why: [docs/design.md](docs/design.md). Icons by others: [THIRD-PARTY.md](THIRD-PARTY.md).
