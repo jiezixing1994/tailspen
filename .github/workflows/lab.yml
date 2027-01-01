@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  speed:
+  ending:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -15,19 +15,67 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Ink speed before and after the polish, in turns
+      - run: dotnet publish src/Tailspen.App -c Release -o publish
+      - name: Ending tailspen in the middle of a drawing
         shell: pwsh
         run: |
-          foreach ($v in @(@('before','ba4c865'),@('after','2ea29ea'))) {
+          $o = Get-Location
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class N { [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, IntPtr e); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint c, uint t); }'
+          function Key($scans) { foreach ($k in $scans) { [N]::keybd_event([N]::MapVirtualKey($k,3), $k, 0, 0); Start-Sleep -m 30 }; [array]::Reverse($scans); foreach ($k in $scans) { [N]::keybd_event([N]::MapVirtualKey($k,3), $k, 2, 0) }; Start-Sleep -m 60 }
+          function Drag($x1,$y1,$x2,$y2) { [N]::SetCursorPos($x1,$y1); Start-Sleep -m 60; [N]::mouse_event(2,0,0,0,0); for ($i=1;$i -le 20;$i++) { [N]::SetCursorPos($x1+($x2-$x1)*$i/20,$y1+($y2-$y1)*$i/20); Start-Sleep -m 12 }; Start-Sleep -m 60; [N]::mouse_event(4,0,0,0,0) }
+          function Shot($n) { $b = New-Object Drawing.Bitmap 1024,768; $g=[Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size); $b.Save("$o\$n.png"); $s = New-Object Drawing.Bitmap $b,700,525; $m = New-Object IO.MemoryStream; $s.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "PICTURE $n"; $t=[Convert]::ToBase64String($m.ToArray()); for ($k=0; $k -lt $t.Length; $k+=4000) { Write-Host ("B64 " + $t.Substring($k, [Math]::Min(4000,$t.Length-$k))) }; return $b }
+          function Red($b,$x,$y) { for ($i=-3;$i -le 3;$i++) { $c=$b.GetPixel($x,$y+$i); if ($c.R -gt 180 -and $c.G -lt 120 -and $c.B -lt 120) { return $true } }; return $false }
+          function Say($what,$ok) { Write-Host "  $(if ($ok) {'ok  '} else {'FAIL'})  $what"; if (-not $ok) { $script:bad = 1 } }
+          function Begin { $w=[Diagnostics.Stopwatch]::StartNew(); $p = Start-Process publish/tailspen.exe -PassThru; Start-Sleep 6; return $p }
+          $bad = 0; $kept = "$env:LOCALAPPDATA/tailspen/kept"; mkdir "$env:LOCALAPPDATA/tailspen" -Force | Out-Null; '{"KeysShown":true,"ShowHints":false}' | Set-Content "$env:LOCALAPPDATA/tailspen/settings.json"
+          $p = Begin
+          Key 0x1D,0x29; Start-Sleep 2; Drag 300 300 700 300; Drag 300 400 700 400; Start-Sleep -m 1300
+          $one = Shot 'before-the-end'
+          Say 'marks are on the frozen screen' ((Red $one 500 300) -and (Red $one 500 400))
+          $p.Kill(); $p.WaitForExit(); Get-ChildItem $kept | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)" }
+          Start-Process notepad; Start-Sleep 2
+          $p = Begin
+          Key 0x38,0x29; Start-Sleep 2; $two = Shot 'after-the-restart'
+          Say 'the drawing comes back after the end' ((Red $two 500 300) -and (Red $two 500 400))
+          $diff = 0; for ($x=5;$x -lt 1020;$x+=9) { for ($y=40;$y -lt 700;$y+=9) { if ($one.GetPixel($x,$y) -ne $two.GetPixel($x,$y)) { $diff++ } } }
+          Write-Host "  different pixels: $diff of 8362"
+          Say 'the picture is the same' ($diff -lt 250)
+          Key @(0x01); Start-Sleep 1; Key @(0x29); Start-Sleep -m 500; Key 0x2A,0x30; Start-Sleep 1; Drag 300 500 700 500; Start-Sleep -m 1200
+          $p.Kill(); $p.WaitForExit(); $p = Begin
+          Key @(0x29); Start-Sleep -m 500; Key 0x2A,0x30; Start-Sleep 1; $three = Shot 'board-after-the-restart'
+          Say 'the blackboard has its mark' (Red $three 500 500)
+          $p.Kill(); $p.WaitForExit()
+          Get-Process notepad | Stop-Process
+          if (Test-Path "$env:LOCALAPPDATA/tailspen/log.txt") { Get-Content "$env:LOCALAPPDATA/tailspen/log.txt" }
+          $r = Start-Process publish/tailspen.exe -ArgumentList '--self-check','self-check.txt' -PassThru
+          if (-not $r.WaitForExit(240000)) { $r.Kill(); Write-Host 'The self-check did not finish.'; $bad = 1 }
+          Get-Content self-check.txt
+          if ($r.ExitCode -ne 0) { $bad = 1 }
+          exit $bad
+  frozen-speed:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Ink speed on a frozen screen, before and after keeping, in turns
+        shell: pwsh
+        run: |
+          foreach ($v in @(@('before','2ea29ea'),@('after',$env:GITHUB_SHA))) {
             git worktree add --detach "..\$($v[0])" $v[1]
             $f = "..\$($v[0])\src\Tailspen.App\SelfCheck.cs"; $t = [IO.File]::ReadAllText($f)
-            $n = [regex]::Replace($t, '(?m)^        FindTarget\(\);', "        FindTarget();`n        if (Environment.TickCount64 > 0) { Press(DrawScan); Speed(`"one`", []); Speed(`"ten`", [.. Enumerable.Range(0, 10).Select(i => 0.05 + i * 0.05)]); Press(EscScan); return; }")
+            $n = [regex]::Replace($t, '(?m)^        FindTarget\(\);', "        FindTarget();`n        if (Environment.TickCount64 > 0) { PressFreezeAndWait(true); Speed(`"one`", []); Speed(`"ten`", [.. Enumerable.Range(0, 10).Select(i => 0.05 + i * 0.05)]); Press(EscScan); return; }")
             if ($n -eq $t) { throw 'not patched' }
             [IO.File]::WriteAllText($f, $n)
           }
           dotnet publish ..\before\src\Tailspen.App -c Release -o pub-before | Select-Object -Last 1
           dotnet publish ..\after\src\Tailspen.App -c Release -o pub-after | Select-Object -Last 1
-          for ($i = 1; $i -le 8; $i++) {
+          for ($i = 1; $i -le 5; $i++) {
             $order = if ($i % 2) { 'before','after' } else { 'after','before' }
             foreach ($v in $order) {
               $p = Start-Process "pub-$v\tailspen.exe" -ArgumentList '--self-check',"$pwd\r.txt" -PassThru

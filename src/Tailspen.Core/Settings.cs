@@ -95,6 +95,8 @@ public sealed class Settings
     public bool ScreenshotWholeScreen { get; set; }
     public bool ScreenshotSaves { get; set; } = true;
     public string ScreenshotFolder { get; set; } = "";
+    /// <summary>The last frozen drawing and the boards are kept on disk, for the next start.</summary>
+    public bool KeepDrawings { get; set; } = true;
     public bool Recap { get; set; }
     public string RecapFolder { get; set; } = "";
 

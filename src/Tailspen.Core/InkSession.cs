@@ -24,7 +24,7 @@ public sealed class InkSession
     /// <summary>A release sooner than this is a tap, unless the mouse was used meanwhile.</summary>
     public static readonly TimeSpan TapLimit = TimeSpan.FromMilliseconds(250);
 
-    private readonly Dictionary<BoardColor, InkDocument> _boards = new()
+    private Dictionary<BoardColor, InkDocument> _boards = new()
     {
         [BoardColor.White] = new(fades: false),
         [BoardColor.Black] = new(fades: false),
@@ -149,8 +149,32 @@ public sealed class InkSession
         Changed?.Invoke();
     }
 
-    /// <summary>Puts back what <see cref="LastFrozen"/> was before something else, such as a check, used the session.</summary>
-    public void RestoreLastFrozen(InkDocument? ink) => LastFrozen = ink;
+    /// <summary>The marks of a board, whether it is open or not.</summary>
+    public InkDocument InkOn(BoardColor color) => _boards[color];
+
+    /// <summary>At the start: what was kept from the last time. Undo does not reach it.</summary>
+    public void Restore(IReadOnlyList<Stroke> frozen, IReadOnlyList<Stroke> white, IReadOnlyList<Stroke> black)
+    {
+        if (frozen.Count > 0)
+        {
+            LastFrozen = new InkDocument(fades: false);
+            LastFrozen.Load(frozen);
+        }
+        _boards[BoardColor.White].Load(white);
+        _boards[BoardColor.Black].Load(black);
+    }
+
+    /// <summary>
+    /// Lets something else, such as a check, use the session: the boards are empty and there is no last frozen drawing.
+    /// Call the result on the live screen to put the user's back.
+    /// </summary>
+    public Action Lend()
+    {
+        (InkDocument? last, Dictionary<BoardColor, InkDocument> boards) = (LastFrozen, _boards);
+        LastFrozen = null;
+        _boards = boards.Keys.ToDictionary(c => c, _ => new InkDocument(fades: false));
+        return () => (LastFrozen, _boards) = (last, boards);
+    }
 
     /// <summary>Brings the last frozen screen back, with its undo steps.</summary>
     /// <returns>False if there is none, or the live screen is not in view.</returns>

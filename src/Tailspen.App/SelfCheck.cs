@@ -44,9 +44,9 @@ internal sealed class SelfCheck
         // The checks assume the starting keys and tools. The user's own settings come back afterwards.
         Settings own = app.Settings;
         bool wasTemporary = app.HasTemporarySettings;
-        app.BackToLive(); // a drawing on a frozen screen becomes the last one, and comes back too
-        Action giveDrawingBack = app.HoldLastDrawing();
         string files = Directory.CreateTempSubdirectory("tailspen-check").FullName;
+        app.BackToLive(); // a drawing on a frozen screen becomes the last one, and comes back too
+        Action giveDrawingBack = app.LendDrawings(Path.Combine(files, "kept"));
         app.UseSettings(new Settings
         {
             GhostMode = true, ShowHints = false, PauseVideoOnFreeze = false, Videos = false,
@@ -139,6 +139,11 @@ internal sealed class SelfCheck
         Check("Esc returns to the live screen", !Ui(() => _app.Session.IsDrawing) && !IsWhite(0.5, 0.7) && !IsInk(0.5, 0.6), Describe(0.5, 0.7));
         PressAlt(DrawScan);
         Check("the last frozen drawing comes back", Soon(() => _app.FrozenVisible) && Strokes() == 1 && IsWhite(0.5, 0.7) && IsInk(0.5, 0.6), Describe(0.5, 0.6));
+        using (var disk = new KeptDrawings(Path.Combine(_files, "kept"), _ => { }))
+        {
+            Check("the frozen drawing is kept on disk", Soon(() => disk.LoadFrozen() is { Strokes.Count: 1 } kept &&
+                kept.Screens.All(k => Pictures.Read(Path.Combine(disk.Folder, k.File!)).PixelWidth == (int)k.Monitor.Width)));
+        }
         PressWithControl(0x2C);
         Check("Ctrl + Z undoes, also there", Strokes() == 0);
         PressWithControl(0x15);

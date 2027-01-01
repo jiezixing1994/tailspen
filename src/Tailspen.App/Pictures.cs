@@ -1,6 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Tailspen.Core;
 
@@ -15,10 +16,8 @@ internal static class Pictures
         try
         {
             Directory.CreateDirectory(folder);
-            var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(picture));
             using FileStream file = CreateNew(folder, name);
-            png.Save(file);
+            Write(picture, file);
             return file.Name;
         }
         catch (Exception e) // every kind: a full disk reaches us from the PNG encoder as a COMException
@@ -27,6 +26,24 @@ internal static class Pictures
             return null;
         }
     });
+
+    /// <summary>As a PNG. The picture must be frozen.</summary>
+    public static void Write(BitmapSource picture, Stream to)
+    {
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(picture));
+        png.Save(to);
+    }
+
+    /// <summary>A PNG with one pixel for each pixel of the screen. Nothing holds the file afterwards.</summary>
+    public static BitmapSource Read(string path)
+    {
+        using FileStream file = File.OpenRead(path);
+        var picture = new FormatConvertedBitmap(BitmapDecoder.Create(file, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0], PixelFormats.Bgr32, null, 0);
+        byte[] pixels = new byte[picture.PixelWidth * 4 * picture.PixelHeight];
+        picture.CopyPixels(pixels, picture.PixelWidth * 4, 0);
+        return Theme.Frozen(BitmapSource.Create(picture.PixelWidth, picture.PixelHeight, 96, 96, PixelFormats.Bgr32, null, pixels, picture.PixelWidth * 4)); // a PNG rounds 96 dots per inch
+    }
 
     /// <summary>Never opens an existing file, even one that another save creates at this moment.</summary>
     private static FileStream CreateNew(string folder, string name)

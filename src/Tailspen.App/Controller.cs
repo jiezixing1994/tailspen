@@ -14,7 +14,7 @@ namespace Tailspen.App;
 /// Connects the session to Windows: input goes in, and <see cref="Sync"/> makes the windows, hotkeys and
 /// timer match whatever state comes out. Nothing here remembers drawing state of its own.
 /// </summary>
-internal sealed class Controller : IDisposable
+internal sealed partial class Controller : IDisposable
 {
     /// <summary>One frame at 60 Hz, rounded up.</summary>
     private const int FrameMs = 17;
@@ -51,8 +51,10 @@ internal sealed class Controller : IDisposable
     private int _leaveRequests; // Esc, lock and the like, so a freeze under way can tell it was called off
 
     /// <summary>The pictures that belong to the last frozen drawing, so it can be brought back.</summary>
+    /// <param name="Kept">The same pictures as files.</param>
+    /// <param name="Screens">Null after a restart, until they are wanted.</param>
     /// <param name="Saved">The version of its ink that the recap has, or -1 if it has none.</param>
-    private sealed record Still(InkDocument Ink, List<(Int32Rect Monitor, BitmapSource Picture)> Screens, int Saved);
+    private sealed record Still(InkDocument Ink, IReadOnlyList<KeptScreen> Kept, List<(Int32Rect Monitor, BitmapSource Picture)>? Screens, int Saved);
 
     /// <summary>A problem the user should know about.</summary>
     public event Action<string>? Problem;
@@ -67,6 +69,8 @@ internal sealed class Controller : IDisposable
         Tools = new ToolBox(settings);
         Tools.Changed += OnToolsChanged;
         Session.Style = Tools.Style;
+        if (!temporarySettings) LoadKept(settings);
+        _keep.Tick += (_, _) => KeepNow();
         Session.Changed += Sync;
         _fade.Tick += (_, _) =>
         {
@@ -310,6 +314,7 @@ internal sealed class Controller : IDisposable
         _replayTick.IsEnabled = Settings.LeagueReplays || Settings.Videos || Replay.IsConnected;
         ShowPointer();
         SaveSoon();
+        KeepSoon();
         Refreshed?.Invoke();
     }
 
@@ -490,7 +495,8 @@ internal sealed class Controller : IDisposable
                 // The user or Windows may have changed the plan during those frames.
                 if (asked != _leaveRequests || Session.Surface != Surface.Live || _picker is not null || Session.TypingAt is not null) return;
             }
-            if (await ShowStillAsync(CaptureScreens(withInk: false), () => Session.Freeze(Now))) Tell($"Frozen. {NameOfKey(Command.Freeze)} goes back");
+            List<(Int32Rect Monitor, BitmapSource Picture)> screens = CaptureScreens(withInk: false);
+            if (await ShowStillAsync(screens, ToKeep(screens), () => Session.Freeze(Now))) Tell($"Frozen. {NameOfKey(Command.Freeze)} goes back");
         }
         catch (Exception e)
         {
@@ -506,10 +512,11 @@ internal sealed class Controller : IDisposable
     }
 
     /// <returns>False if the user left before it was on screen.</returns>
-    private async Task<bool> ShowStillAsync(IEnumerable<(Int32Rect Monitor, BitmapSource Picture)> screens, Action enter)
+    private async Task<bool> ShowStillAsync(IEnumerable<(Int32Rect Monitor, BitmapSource Picture)> screens, IReadOnlyList<KeptScreen> kept, Action enter)
     {
         List<ScreenWindow> windows = [.. screens.Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
         _frozen = windows;
+        _frozenKept = kept;
         foreach (ScreenWindow w in windows) w.ShowCloaked(true);
         enter();
         ShowPointer(); // entering ends an erase with the right button
@@ -532,7 +539,7 @@ internal sealed class Controller : IDisposable
         if (Session.Surface == Surface.Frozen && Session.IsRecalled) Session.Escape(Now);
         else if (Session.Surface != Surface.Live) Tell("Go back to the live screen first");
         else if (_still is null) Tell(Session.LiveInk.IsReplay ? $"Drawings here stay with their moment. {NameOfKey(Command.PreviousDrawing)} goes back to them" : "There is no frozen drawing yet");
-        else if (!_still.Screens.Select(s => s.Monitor).ToHashSet().SetEquals(Screens.All())) Tell("The drawing needs the monitors it was made on");
+        else if (!_still.Kept.Select(s => ToRect(s.Monitor)).ToHashSet().SetEquals(Screens.All())) Tell("The drawing needs the monitors it was made on");
         else
         {
             IsCapturing = true;
@@ -540,7 +547,10 @@ internal sealed class Controller : IDisposable
             {
                 Replay.LookAgain(Now, pressed: false);
                 HideRings();
-                if (await ShowStillAsync(_still.Screens, () => Session.Recall(Now))) Tell($"Your last frozen drawing. {NameOfKey(Command.LastFrozen)} goes back");
+                (Still still, int asked) = (_still, _leaveRequests);
+                List<(Int32Rect Monitor, BitmapSource Picture)> screens = still.Screens ?? await ReadPicturesAsync(still.Kept);
+                if (asked != _leaveRequests || _still != still || Session.Surface != Surface.Live || _picker is not null || Session.TypingAt is not null) return; // called off while reading
+                if (await ShowStillAsync(screens, still.Kept, () => Session.Recall(Now))) Tell($"Your last frozen drawing. {NameOfKey(Command.LastFrozen)} goes back");
             }
             catch (Exception e)
             {
@@ -554,17 +564,6 @@ internal sealed class Controller : IDisposable
                 Sync();
             }
         }
-    }
-
-    /// <summary>The self-check freezes and draws too. Call the result afterwards to put the user's last drawing back.</summary>
-    public Action HoldLastDrawing()
-    {
-        (Still? still, InkDocument? ink) = (_still, Session.LastFrozen);
-        return () =>
-        {
-            _still = still;
-            Session.RestoreLastFrozen(ink);
-        };
     }
 
     /// <param name="withInk">False leaves our own marks out, or they would be baked into a frozen picture.</param>
@@ -619,12 +618,14 @@ internal sealed class Controller : IDisposable
     {
         BackToLive();
         if (_save.IsEnabled) SaveNow();
+        KeepNow(); // saved while we wait for the others
         var lost = new List<string>();
         var waited = Stopwatch.StartNew();
         if (!Lessons.Close(TimeSpan.FromSeconds(3))) lost.Add("The recorded lesson is not finished yet. That happens the next time tailspen starts. Nothing is lost.");
         if (!Replay.Close(Now)) lost.Add("The last drawings of the replay could not be saved.");
         bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(Math.Max(0.5, 4 - waited.Elapsed.TotalSeconds))); // the watchdog ends a longer wait
         if (!finished || !_recaps.All(r => r.Result)) lost.Add($"The last lesson picture could not be saved in {Settings.RecapFolder}.");
+        if (_kept?.Flush(TimeSpan.FromSeconds(Math.Max(0.3, 4 - waited.Elapsed.TotalSeconds))) == false) lost.Add("The last frozen drawing or a board could not be saved.");
         return lost;
     }
 
@@ -710,6 +711,7 @@ internal sealed class Controller : IDisposable
         else Show(_live, standIn ? Session.FrozenInk : Session.LiveInk);
         Show(_frozen, Session.FrozenInk);
         if (Session.HasFrozenScreen) _frozenInk = Session.FrozenInk;
+        KeepSoon();
         Show(_board, Session.BoardInk);
 
         SetDrawingKeys(WantDrawingKeys);
@@ -745,7 +747,7 @@ internal sealed class Controller : IDisposable
             SaveRecap(_frozen);
             saved = last.Version;
         }
-        _still = new(last, [.. _frozen.Select(w => (w.Monitor, w.Picture!))], saved);
+        _still = new(last, _frozenKept, [.. _frozen.Select(w => (w.Monitor, w.Picture!))], saved);
         if (isNew) Tell($"{NameOfKey(Command.LastFrozen)} brings the drawing back");
     }
 
@@ -964,6 +966,8 @@ internal sealed class Controller : IDisposable
         Lessons.Close(TimeSpan.FromSeconds(1)); // also after an error, or the microphone would stay open behind the message
         Replay.Dispose();
         _boardWatch.Stop();
+        _keep.Stop();
+        _kept?.Dispose();
         _hotkeys.Dispose();
     }
 }

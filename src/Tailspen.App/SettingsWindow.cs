@@ -157,6 +157,7 @@ internal sealed class SettingsWindow : Window
     private void BuildFreeze()
     {
         Switch("Pause the video when the screen freezes", S.PauseVideoOnFreeze, on => S.PauseVideoOnFreeze = on);
+        Switch("Keep the last frozen drawing and the boards after closing", S.KeepDrawings, on => S.KeepDrawings = on);
         Switch("Lesson recap: save a picture of every frozen drawing", S.Recap, on => S.Recap = on);
         Folder(S.RecapFolder, path => S.RecapFolder = path);
         Section("Screenshots", "Every screenshot is copied, ready to paste.");
