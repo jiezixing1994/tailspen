@@ -150,6 +150,36 @@ internal static partial class Native
     [LibraryImport("user32.dll")]
     public static partial int GetSystemMetrics(int index);
 
+    // --- Finding League's window
+
+    public const int DWMWA_CLOAKED = 14;
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public delegate bool WindowEnumProc(nint hwnd, nint data);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumWindows(WindowEnumProc callback, nint data);
+
+    [LibraryImport("user32.dll")]
+    public static partial uint GetWindowThreadProcessId(nint hwnd, out uint process);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsWindowVisible(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool IsIconic(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetWindowRect(nint hwnd, out RECT rect);
+
+    [LibraryImport("dwmapi.dll")]
+    public static partial int DwmGetWindowAttribute(nint hwnd, int attribute, out int value, int size);
+
     // --- Synthetic input, used only by the self-check
 
     public const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;

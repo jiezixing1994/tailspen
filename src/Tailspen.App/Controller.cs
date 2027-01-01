@@ -21,6 +21,7 @@ internal sealed class Controller : IDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly Hotkeys _hotkeys = new();
     private readonly MediaPauser _media = new();
+    private readonly DispatcherTimer _replayTick = new(DispatcherPriority.Render);
     private readonly Hint _hint = new();
     private readonly Halo _halo = new();
     private readonly DispatcherTimer _fade = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
@@ -37,6 +38,8 @@ internal sealed class Controller : IDisposable
     private TextEditor? _editor;
     private RegionPicker? _picker;
     private bool _drawingKeysOn;
+    private bool _replayKeysOn;
+    private bool _replayInkShows;
     private bool _keysSuspended;
     private bool _temporarySettings;
     private bool _drawingLive;
@@ -59,10 +62,19 @@ internal sealed class Controller : IDisposable
         _fade.Tick += (_, _) =>
         {
             Session.Tick(Now);
-            foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Now);
+            foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Session.LiveInk, Now);
         };
         _save.Tick += (_, _) => SaveNow();
         _boardWatch.Tick += (_, _) => SetDrawingKeys(WantDrawingKeys);
+
+        Replay = new ReplayLink(Session, () => Settings, Tell);
+        Replay.Changed += () =>
+        {
+            SetReplayKeys(WantReplayKeys);
+            Refreshed?.Invoke();
+        };
+        Replay.Problem += text => Problem?.Invoke(text);
+        _replayTick.Tick += (_, _) => FollowReplay();
 
         OpenLiveWindows();
         RegisterKeys();
@@ -75,6 +87,7 @@ internal sealed class Controller : IDisposable
     }
 
     public InkSession Session { get; } = new();
+    public ReplayLink Replay { get; }
     public ToolBox Tools { get; private set; }
     public Settings Settings => Tools.Settings;
     public List<Command> ConflictingKeys { get; } = [];
@@ -121,7 +134,7 @@ internal sealed class Controller : IDisposable
             case Command.Text: Tools.Select(Tool.Text); break;
             case Command.Step: Tools.Select(Tool.Step); break;
             case Command.Eraser: Tools.Select(Tool.Eraser); break;
-            case Command.Undo: Session.Undo(Now); break;
+            case Command.Undo: Undo(); break;
             case Command.Redo: Session.Redo(Now); break;
             case Command.Clear: Session.Clear(Now); break;
             case Command.PreviousColor: Tools.StepColor(-1); break;
@@ -136,7 +149,62 @@ internal sealed class Controller : IDisposable
                 Settings.Halo = !Settings.Halo;
                 ApplySettings();
                 break;
+            case Command.PreviousDrawing: GoToDrawing(-1); break;
+            case Command.NextDrawing: GoToDrawing(1); break;
+            case Command.KeepWithReplay:
+                Settings.KeepWithReplay = !Settings.KeepWithReplay;
+                ApplySettings();
+                Tell(Settings.KeepWithReplay ? "Drawings stay with the replay" : "Ordinary drawings");
+                break;
         }
+    }
+
+    public void Undo()
+    {
+        int before = Session.Document.Strokes.Count;
+        // On a replay undo also reaches a mark that has just gone out of sight. Say so, or it looks like nothing happened.
+        if (Session.Undo(Now) && Session.Document.IsReplay && Session.Document.Strokes.Count == before) Tell("Undone");
+    }
+
+    private void GoToDrawing(int direction)
+    {
+        if (!Replay.IsConnected || IsCapturing || Session.Surface == Surface.Board || Session.ActiveStroke is not null || Session.IsErasing) return;
+        _editor?.Finish(keep: true);
+        if (!Settings.KeepWithReplay)
+        {
+            Settings.KeepWithReplay = true; // or there would be nothing to see
+            ApplySettings();
+        }
+        if (Replay.GoToDrawing(direction) && Session.HasFrozenScreen)
+        {
+            Replay.ForgetPause(); // it stays paused at the drawing
+            Session.Escape(Now);
+        }
+    }
+
+    public void DeleteReplayDrawings()
+    {
+        Replay.DeleteDrawings();
+        Sync();
+    }
+
+    private void FollowReplay()
+    {
+        Replay.Tick(Now);
+        _replayTick.Interval = TimeSpan.FromMilliseconds(Replay.IsConnected ? 33 : 250);
+        if (Replay.IsConnected && Session.LiveInk.IsReplay)
+            foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Session.LiveInk, Now);
+
+        bool shows = Session.Surface == Surface.Live && Session.LiveInk.IsReplay && Session.LiveInk.Strokes.Count > 0;
+        if (shows && !_replayInkShows) RaiseLive();
+        _replayInkShows = shows;
+    }
+
+    /// <summary>A window opened later could otherwise cover the ink. Only for the live screen, or the sheet would end up above a still.</summary>
+    private void RaiseLive()
+    {
+        foreach (ScreenWindow w in _live) w.Raise();
+        RaiseFloating();
     }
 
     /// <summary>Esc and the toolbar's cursor button: one step back toward the live screen.</summary>
@@ -191,6 +259,8 @@ internal sealed class Controller : IDisposable
         Settings.Repair();
         Session.Style = Tools.Style;
         _halo.Set(Settings.Halo ? Settings.HaloColor : null);
+        Replay.ApplySettings(Now);
+        _replayTick.IsEnabled = Settings.LeagueReplays || Replay.IsConnected;
         SaveSoon();
         Refreshed?.Invoke();
     }
@@ -238,7 +308,7 @@ internal sealed class Controller : IDisposable
             if (value)
             {
                 _hotkeys.RemoveAll();
-                _drawingKeysOn = false;
+                _drawingKeysOn = _replayKeysOn = false;
             }
             else RegisterKeys();
         }
@@ -247,7 +317,7 @@ internal sealed class Controller : IDisposable
     public void RegisterKeys()
     {
         _hotkeys.RemoveAll();
-        _drawingKeysOn = false;
+        _drawingKeysOn = _replayKeysOn = false;
         ConflictingKeys.Clear();
         foreach (Command command in Enum.GetValues<Command>())
         {
@@ -259,6 +329,20 @@ internal sealed class Controller : IDisposable
             else ConflictingKeys.Add(command);
         }
         SetDrawingKeys(WantDrawingKeys);
+        SetReplayKeys(WantReplayKeys);
+    }
+
+    private bool WantReplayKeys => !_keysSuspended && Replay.IsInView;
+
+    private void SetReplayKeys(bool on)
+    {
+        if (on == _replayKeysOn) return;
+        _replayKeysOn = on;
+        foreach (Command command in Enum.GetValues<Command>().Where(Settings.IsForReplay))
+        {
+            if (on) Add(command);
+            else _hotkeys.Remove(command);
+        }
     }
 
     private bool Add(Command command)
@@ -295,7 +379,7 @@ internal sealed class Controller : IDisposable
         bool canLeave = !ConflictingKeys.Contains(Command.Freeze);
         foreach (Command command in Enum.GetValues<Command>())
         {
-            if (Settings.IsGlobal(command)) continue;
+            if (Settings.IsGlobal(command) || Settings.IsForReplay(command)) continue;
             if (!on) _hotkeys.Remove(command);
             else if (Add(command) && command == Command.Leave) canLeave = true;
         }
@@ -337,7 +421,7 @@ internal sealed class Controller : IDisposable
             _frozen = windows;
             foreach (ScreenWindow w in windows) w.ShowCloaked(true);
             Session.Freeze(Now);
-            if (Settings.PauseVideoOnFreeze) _media.Pause();
+            if (Settings.PauseVideoOnFreeze && !Replay.PauseForFreeze()) _media.Pause();
             await FramesAsync(2);
 
             if (_frozen != windows || !Session.HasFrozenScreen) return; // Esc came first
@@ -407,6 +491,7 @@ internal sealed class Controller : IDisposable
     {
         BackToLive();
         if (_save.IsEnabled) SaveNow();
+        Replay.Close(Now);
         bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(4)); // the watchdog ends a longer wait
         return finished && _recaps.All(r => r.Result);
     }
@@ -469,6 +554,7 @@ internal sealed class Controller : IDisposable
             _frozen = [];
             FrozenVisible = false;
             _media.Resume();
+            Replay.ResumeAfterFreeze();
         }
         SyncBoard();
         SyncEditor();
@@ -476,12 +562,7 @@ internal sealed class Controller : IDisposable
         // Until the still is on screen the live windows act for it, so no click slips through to the app.
         bool standIn = Session.Surface == Surface.Frozen && !FrozenVisible;
         bool drawLive = Session.Surface == Surface.Live && Session.IsDrawing;
-        if (drawLive && !_drawingLive) // not when standing in, or the sheet would end up above the still
-        {
-            // An always-on-top player opened later would otherwise cover the ink.
-            foreach (ScreenWindow w in _live) w.Raise();
-            RaiseFloating();
-        }
+        if (drawLive && !_drawingLive) RaiseLive(); // not when standing in
         _drawingLive = drawLive;
         foreach (ScreenWindow w in _live) w.SetDrawing(drawLive || standIn);
         bool blank = IsCapturing && Session.Surface == Surface.Live;
@@ -502,7 +583,7 @@ internal sealed class Controller : IDisposable
             foreach (ScreenWindow w in windows)
             {
                 w.Ink.Sync(ink.Strokes, active);
-                w.Ink.UpdateFading(Now);
+                w.Ink.UpdateFading(ink, Now);
             }
         }
     }
@@ -615,6 +696,7 @@ internal sealed class Controller : IDisposable
     private void ResetScreens() => _dispatcher.BeginInvoke(() =>
     {
         _picker?.Cancel();
+        Replay.ForgetPause();
         _media.Forget(); // the video should not start playing behind the lock screen
         BackToLive();
         OpenLiveWindows();
@@ -652,6 +734,8 @@ internal sealed class Controller : IDisposable
         SystemEvents.PowerModeChanged -= OnPowerChanged;
         if (_save.IsEnabled) SaveNow();
         _fade.Stop();
+        _replayTick.Stop();
+        Replay.Dispose();
         _boardWatch.Stop();
         _hotkeys.Dispose();
     }

@@ -49,6 +49,11 @@ internal static class Icons
     public static readonly Geometry Camera = Build(
         [new("M8.6 5 9.8 3.6h4.4L15.4 5h3.4a2.6 2.6 0 0 1 2.6 2.6v9.8a2.6 2.6 0 0 1-2.6 2.6H5.2a2.6 2.6 0 0 1-2.6-2.6V7.6A2.6 2.6 0 0 1 5.2 5z")],
         [new(Circle(12, 12.6, 4.1))], [new(Circle(12, 12.6, 1.9))]);
+    public static readonly Geometry Replay = Build(
+        [new("M5 3.6h14a2.4 2.4 0 0 1 2.4 2.4v7.6A2.4 2.4 0 0 1 19 16H5a2.4 2.4 0 0 1-2.4-2.4V6A2.4 2.4 0 0 1 5 3.6z"), new("M3.4 20.4H20.6", 1.8, false), new(Circle(9, 20.4, 2.3))],
+        [new("M10.2 6.9 14.9 9.8 10.2 12.7z", 1.2)]);
+    public static readonly Geometry Previous = Build([new("M17.4 5.6v12.8L8.6 12z", 2), new("M5.4 5.4v13.2", 2.8, false)]);
+    public static readonly Geometry Next = Build([new("M6.6 5.6v12.8L15.4 12z", 2), new("M18.6 5.4v13.2", 2.8, false)]);
     public static readonly Geometry Clear = Build(
         [new("M16 22l-1-4M8 22l1-4M19 14a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2h-3a1 1 0 0 1-1-1V4a2 2 0 0 0-4 0v5a1 1 0 0 1-1 1H6a2 2 0 0 0-2 2v1a1 1 0 0 0 1 1M19 14H5l-1.973 6.767A1 1 0 0 0 4 22h16a1 1 0 0 0 .973-1.233z", 1.9, false)]);
     public static readonly Geometry Settings = Build(

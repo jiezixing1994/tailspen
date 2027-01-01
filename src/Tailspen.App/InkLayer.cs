@@ -105,11 +105,11 @@ internal sealed class InkLayer : FrameworkElement
         if (_visuals.TryGetValue(stroke, out StrokeVisual? visual)) visual.Update();
     }
 
-    public void UpdateFading(TimeSpan now)
+    public void UpdateFading(InkDocument ink, TimeSpan now)
     {
         foreach ((Stroke stroke, StrokeVisual visual) in _visuals)
         {
-            double opacity = stroke.Fade(now) * stroke.Style.Opacity;
+            double opacity = ink.Fade(stroke, now) * stroke.Style.Opacity;
             if (visual.Opacity != opacity) visual.Opacity = opacity;
         }
     }

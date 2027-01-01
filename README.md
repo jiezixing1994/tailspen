@@ -31,6 +31,25 @@ These work only while you draw, so they type normally the rest of the time:
 
 Hold Shift while drawing a line, box or ellipse to keep it straight, square or round. Every key can be changed in Settings.
 
+## League replays
+
+Drawings can belong to a moment in a replay. Rewind, and they come back. Open the same replay another day, and they are still there.
+
+1. Close League completely.
+2. In Settings, under **League replays**, choose **Connect to League**. tailspen adds the one line Riot documents for replay tools to League's settings. You do this once.
+3. Open a replay. tailspen says "Replay connected", and the toolbar gets three more buttons.
+
+| Key | What it does |
+| --- | --- |
+| Alt + 1, Alt + 2 | Go to the previous or next drawing and pause there |
+| Alt + 3 | Draw ordinary marks instead, again to return |
+
+- Marks fade on the replay's clock. While it is paused, they stay.
+- Freezing also pauses the replay, and leaving lets it go on.
+- Undo, erase and clear only touch what you can see, or did in the last 10 seconds.
+- Marks stay at their place on the screen. They do not follow the camera.
+- Replays only open until League's next patch.
+
 ## Good to know
 
 - Marks fade on the live screen and stay on a frozen one.
@@ -40,7 +59,7 @@ Hold Shift while drawing a line, box or ellipse to keep it straight, square or r
 - Full-screen games must run in borderless or windowed mode for ink to show.
 - **Run self-check** in the menu near the clock tests tailspen on your computer in a minute or two and opens a report.
 
-Settings and the log are in `%LOCALAPPDATA%\tailspen`. tailspen never uses the internet.
+Settings, the drawings of your replays and the log are in `%LOCALAPPDATA%\tailspen`. tailspen never uses the internet. It only talks to League on the same computer, and only if you connect it.
 
 ## Build
 

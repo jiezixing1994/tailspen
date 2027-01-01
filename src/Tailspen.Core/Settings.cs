@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Tailspen.Core;
 
-/// <summary>Everything a hotkey can do. The first three work at any time, the rest only while drawing.</summary>
+/// <summary>Everything a hotkey can do. The first three work at any time, the last three while a replay is open, the rest only while drawing.</summary>
 public enum Command
 {
     Draw, Freeze, GhostMode,
@@ -11,6 +11,7 @@ public enum Command
     Undo, Redo, Clear, PreviousColor, NextColor, FadeOnOff, FadeTime,
     Preset1, Preset2, Preset3, Preset4, Preset5,
     Whiteboard, Blackboard, Screenshot, Halo,
+    PreviousDrawing, NextDrawing, KeepWithReplay,
 }
 
 /// <summary>A key by its place on the keyboard, so the layout stays under the left hand in any language.</summary>
@@ -82,6 +83,12 @@ public sealed class Settings
     public bool Recap { get; set; }
     public string RecapFolder { get; set; } = "";
 
+    /// <summary>Look for a replay that is open in League.</summary>
+    public bool LeagueReplays { get; set; }
+
+    /// <summary>Marks on an open replay belong to its clock. Off means ordinary marks there too.</summary>
+    public bool KeepWithReplay { get; set; } = true;
+
     public Dictionary<Command, KeyChoice> Keys { get; set; } = [];
 
     public ToolSettings For(Tool tool) => Tools[tool];
@@ -117,10 +124,14 @@ public sealed class Settings
         [Command.Preset1] = new(0x02), [Command.Preset2] = new(0x03), [Command.Preset3] = new(0x04), [Command.Preset4] = new(0x05), [Command.Preset5] = new(0x06),
         [Command.Whiteboard] = new(0x11, Shift: true), [Command.Blackboard] = new(0x30, Shift: true),
         [Command.Screenshot] = new(0x1F, Shift: true), [Command.Halo] = new(0x20, Shift: true),
+        [Command.PreviousDrawing] = new(0x02, Alt: true), [Command.NextDrawing] = new(0x03, Alt: true), [Command.KeepWithReplay] = new(0x04, Alt: true),
     };
 
     /// <summary>True for keys that work while the user is in another app.</summary>
     public static bool IsGlobal(Command command) => command is Command.Draw or Command.Freeze or Command.GhostMode;
+
+    /// <summary>True for keys that work while a replay is in view.</summary>
+    public static bool IsForReplay(Command command) => command is Command.PreviousDrawing or Command.NextDrawing or Command.KeepWithReplay;
 
     public Settings() => Repair();
 

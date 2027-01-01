@@ -18,7 +18,19 @@ public sealed class Stroke
         _points.Add(_filter?.Next(start, now) ?? start);
     }
 
-    /// <summary>Increases with every mark, so sorting by it gives drawing order.</summary>
+    /// <summary>A finished mark as it was saved. Its points are final and must not be smoothed again.</summary>
+    internal Stroke(long id, InkStyle style, IEnumerable<InkPoint> points, InkPoint tip, TimeSpan from, TimeSpan? until)
+    {
+        Id = id;
+        Style = style;
+        _points.AddRange(points);
+        Tip = tip;
+        From = from;
+        Until = until;
+        IsFinished = true;
+    }
+
+    /// <summary>Increases with every mark, so sorting by it gives drawing order. Negative for marks loaded from a file.</summary>
     public long Id { get; }
     public InkStyle Style { get; }
 
@@ -38,6 +50,21 @@ public sealed class Stroke
 
     /// <summary>When the fade clock started, or null while drawing or on a surface that keeps ink.</summary>
     public TimeSpan? ClockStart { get; private set; }
+
+    /// <summary>On a replay: the replay time the mark belongs to. It shows from here.</summary>
+    public TimeSpan From { get; internal set; }
+
+    /// <summary>On a replay: the replay time at which it is gone, or null if it stays.</summary>
+    public TimeSpan? Until { get; internal set; }
+
+    /// <summary>A seek can land slightly before the time asked for. The mark should show there too.</summary>
+    public static readonly TimeSpan EarlyShow = TimeSpan.FromSeconds(0.25);
+
+    /// <summary>True if the mark shows at this replay time.</summary>
+    public bool IsAt(TimeSpan time) => time >= From - EarlyShow && (Until is not { } until || time < until);
+
+    /// <summary>Like <see cref="Fade"/>, on the replay clock.</summary>
+    public double FadeAt(TimeSpan time) => Until is { } until ? Math.Clamp((until - time) / FadeDuration, 0, 1) : 1;
 
     /// <param name="straight">Shift is down: snap lines to 45 degrees, boxes to squares and ellipses to circles.</param>
     internal void Extend(InkPoint raw, TimeSpan now, bool straight = false)

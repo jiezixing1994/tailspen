@@ -37,13 +37,33 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
 - **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. The League client does not take part, so replays there are not paused.
 
+## Replays
+
+```
+League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSession.UseReplay, SetReplayTime
+```
+
+`LeagueReplay` asks Riot's Replay API on this computer for the time, ten times a second. `ReplayLink` gives the session a replay document in place of the ordinary live one, and loads and saves it. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
+
+- **Frozen screen:** it uses the same document with its time held, so nothing is copied and undo carries over. A mark drawn there with fading off still ends after 3 seconds, or it would cover the rest of the replay.
+- **Nothing fades while the replay stands still.** Half-faded marks return to full strength, or a freeze could hold an almost invisible one.
+- **Clearing a mark that stays** ends it at that time instead of removing it. It was useful earlier in the replay.
+- **Undo** skips changes the user cannot see, unless they are under 10 seconds old.
+- **Ordinary ink keeps fading behind a replay,** so old marks do not pop up when the replay closes.
+- **The document only changes on the live screen with no mark under way.** If League closes during a freeze, the marks are let go after it.
+- **Nothing is saved before the replay is recognized and its file is loaded.** Otherwise a new mark could replace an old file. Marks drawn before that are kept and join the loaded ones.
+- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored.
+- **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
+- **Another program in front of League:** marks are ordinary there. `LeagueWindow` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never opens the process.
+- **The certificate check is off for this connection only.** League signs its own, and the address is always this computer.
+
 ## Docking
 
 `Docking.cs` holds the geometry. The bar turns its *back* to an edge; icons grow and options open the other way. In the middle of the screen it uses the nearer side. If the screen is shorter than the bar, the bar is drawn smaller. Positions are physical pixels.
 
 ## Testing
 
-- `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking.
+- `dotnet test tests/Tailspen.Core.Tests`: rules, settings, docking, and the League connection against a stand-in with HTTPS.
 - `tailspen.exe --self-check REPORT [PICTURES]`: the real program with real input and screen pixels, against a second process that stands in for the player. It ends by listing what it does not cover.
 
 It can also run on Linux under Wine 9 as a normal user, with a compositor. First turn off 3D drawing in Wine, in the registry: `HKCU\Software\Microsoft\Avalon.Graphics`, `DisableHWAcceleration` = 1 (DWORD). With it on, Wine's 3D layer now and then turns the drawing sheet solid black, or deadlocks inside Linux's display library while the screen is copied. Neither happened in 206 freezes with it off.
@@ -60,6 +80,8 @@ Use `FramesAsync`, for two reasons. WPF raises its rendering event several times
 
 tailspen has not run on real Windows. Unknown until it does: the speed goal (95% of ink on screen within 30 ms), typing over another program, several monitors with different scaling, drawing over the League client, and how fast it quits.
 
+Nor has it been tried with League itself. Unknown until then: whether the player list is available in replays, how exactly a seek lands, and whether the reported length is the same every time.
+
 ## Later
 
-Marks tied to the replay clock. Riot's Replay API can report and set the time of an opened replay when it is enabled in `game.cfg`. Marks already have their own clock, so this needs a new source of time and storage, not a new ink model.
+Video files and YouTube on the clock: `MediaPauser` already finds the player, but many players do not tell Windows their time. Measure that on Z's PC first. Marks that follow League's camera need the camera's place and angle, from `/replay/render`.
