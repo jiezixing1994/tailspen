@@ -51,7 +51,7 @@ internal sealed class Controller : IDisposable
     private int _leaveRequests; // Esc, lock and the like, so a freeze under way can tell it was called off
 
     /// <summary>The pictures that belong to the last frozen drawing, so it can be brought back.</summary>
-    /// <param name="Saved">The version of its ink that the recap has.</param>
+    /// <param name="Saved">The version of its ink that the recap has, or -1 if it has none.</param>
     private sealed record Still(InkDocument Ink, List<(Int32Rect Monitor, BitmapSource Picture)> Screens, int Saved);
 
     /// <summary>A problem the user should know about.</summary>
@@ -511,8 +511,8 @@ internal sealed class Controller : IDisposable
         List<ScreenWindow> windows = [.. screens.Select(s => Listen(ScreenWindow.Still(s.Monitor, s.Picture)))];
         _frozen = windows;
         foreach (ScreenWindow w in windows) w.ShowCloaked(true);
-        ShowPointer();
         enter();
+        ShowPointer(); // entering ends an erase with the right button
         if (Settings.PauseVideoOnFreeze && !Replay.PauseForFreeze()) _media.Pause();
         await FramesAsync(2);
 
@@ -556,6 +556,17 @@ internal sealed class Controller : IDisposable
         }
     }
 
+    /// <summary>The self-check freezes and draws too. Call the result afterwards to put the user's last drawing back.</summary>
+    public Action HoldLastDrawing()
+    {
+        (Still? still, InkDocument? ink) = (_still, Session.LastFrozen);
+        return () =>
+        {
+            _still = still;
+            Session.RestoreLastFrozen(ink);
+        };
+    }
+
     /// <param name="withInk">False leaves our own marks out, or they would be baked into a frozen picture.</param>
     private List<(Int32Rect Monitor, BitmapSource Picture)> CaptureScreens(bool withInk)
     {
@@ -593,7 +604,11 @@ internal sealed class Controller : IDisposable
         {
             // Not resumed on the interface thread, because quitting waits there for this.
             if (await picture.ConfigureAwait(false) is not null) return true;
-            _ = _dispatcher.BeginInvoke(() => Problem?.Invoke($"A lesson picture could not be saved in {folder}. Check the folder in Settings."));
+            _ = _dispatcher.BeginInvoke(() =>
+            {
+                if (_still is not null) _still = _still with { Saved = -1 }; // tried again if the user brings it back
+                Problem?.Invoke($"A lesson picture could not be saved in {folder}. Check the folder in Settings.");
+            });
             return false;
         }
     }
@@ -674,6 +689,7 @@ internal sealed class Controller : IDisposable
         if (!Session.HasFrozenScreen && _frozen.Count > 0)
         {
             KeepStill();
+            _frozenInk = null;
             foreach (ScreenWindow w in _frozen) w.Close();
             _frozen = [];
             FrozenVisible = false;
@@ -723,8 +739,13 @@ internal sealed class Controller : IDisposable
             return;
         }
         bool isNew = _still?.Ink != last;
-        if (isNew || _still?.Saved != last.Version) SaveRecap(_frozen); // not twice if it came back and nothing changed
-        _still = new(last, [.. _frozen.Select(w => (w.Monitor, w.Picture!))], last.Version);
+        int saved = isNew ? -1 : _still!.Saved;
+        if (Settings.Recap && saved != last.Version) // not twice if it came back and nothing changed
+        {
+            SaveRecap(_frozen);
+            saved = last.Version;
+        }
+        _still = new(last, [.. _frozen.Select(w => (w.Monitor, w.Picture!))], saved);
         if (isNew) Tell($"{NameOfKey(Command.LastFrozen)} brings the drawing back");
     }
 

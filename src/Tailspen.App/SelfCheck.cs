@@ -44,6 +44,7 @@ internal sealed class SelfCheck
         // The checks assume the starting keys and tools. The user's own settings come back afterwards.
         Settings own = app.Settings;
         bool wasTemporary = app.HasTemporarySettings;
+        Action giveDrawingBack = app.HoldLastDrawing();
         string files = Directory.CreateTempSubdirectory("tailspen-check").FullName;
         app.UseSettings(new Settings
         {
@@ -68,6 +69,7 @@ internal sealed class SelfCheck
             app.Lessons.Close(TimeSpan.FromSeconds(3));
             Mouse(Native.MOUSEEVENTF_LEFTUP);
             app.Session.EnvironmentChanged(app.Now);
+            giveDrawingBack();
             check._target.Kill();
             app.UseSettings(own, wasTemporary);
             try { Directory.Delete(files, recursive: true); } catch (IOException) { }

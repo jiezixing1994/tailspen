@@ -21,7 +21,8 @@ public readonly record struct KeyChoice(uint ScanCode, bool Ctrl = false, bool S
     public bool IsFunctionKey => ScanCode is >= 0x3B and <= 0x44 or 0x57 or 0x58;
 
     /// <summary>Alone or with Shift this key writes something, or moves through a text. Taking it from other programs would break typing.</summary>
-    public bool IsForTyping => !Ctrl && !Alt && ScanCode is ((>= 0x02 and <= 0x1C) or (>= 0x1E and <= 0x28) or (>= 0x2B and <= 0x35) or 0x39 or 0x56);
+    public bool IsForTyping => !Ctrl && !Alt && ScanCode is ((>= 0x02 and <= 0x1C) or (>= 0x1E and <= 0x28) or (>= 0x2B and <= 0x35) or 0x37 or 0x39 or (>= 0x47 and <= 0x53 and not 0x52) or 0x56 or
+        0xE01C or 0xE035 or (>= 0xE047 and <= 0xE053 and not 0xE052)); // the number pad, arrows, Home, End, Page Up and Down, Delete
 }
 
 /// <summary>What came of giving a command another key.</summary>

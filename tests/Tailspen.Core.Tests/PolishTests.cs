@@ -192,6 +192,16 @@ public class PolishTests
         Assert.True(s.ChangeKey(Command.Draw, new(0x29)).Changed);    // and back
     }
 
+    [Theory]
+    [InlineData(0x1Eu)] [InlineData(0x39u)] [InlineData(0x0Eu)] [InlineData(0x47u)] [InlineData(0xE04Du)] [InlineData(0xE047u)] [InlineData(0xE053u)]
+    public void Draw_never_takes_a_key_that_writes_or_moves_through_text(uint key)
+    {
+        var s = new Settings();
+        Assert.False(s.ChangeKey(Command.Draw, new(key)).Changed);
+        Assert.False(s.ChangeKey(Command.Draw, new(key, Shift: true)).Changed);
+        Assert.True(s.ChangeKey(Command.Draw, new(key, Ctrl: true)).Changed);
+    }
+
     [Fact]
     public void Every_starting_key_is_allowed_and_used_once()
     {

@@ -88,7 +88,7 @@ internal sealed class Toolbar : FloatingWindow
         _app.MouseIsOnToolbar = () => IsVisible && !IsTucked && MouseIsNear(0);
         _app.CloseOptions = () =>
         {
-            if (_options is null) return false;
+            if (_options is null || !IsVisible) return false;
             ToggleOptions();
             return true;
         };
@@ -395,8 +395,8 @@ internal sealed class Toolbar : FloatingWindow
 
     private void TuckIfIdle()
     {
-        bool over = MouseIsNear(20);
-        if (over || IsPressed(Native.VK_LBUTTON)) _mouseLeft = _app.Now; // a slider may be held from outside
+        bool over = MouseIsNear(20) || IsPressed(Native.VK_LBUTTON) || IsPressed(Native.VK_RBUTTON); // a slider held from outside, or a mark
+        if (over) _mouseLeft = _app.Now;
         else if (!_posed && _options is not null && _app.Now - _mouseLeft > CloseOptionsAfter) ToggleOptions();
         if (over || _options is not null || !AtEdge || !_app.Settings.TuckToolbar || _dragFrom is not null)
         {

@@ -149,6 +149,9 @@ public sealed class InkSession
         Changed?.Invoke();
     }
 
+    /// <summary>Puts back what <see cref="LastFrozen"/> was before something else, such as a check, used the session.</summary>
+    public void RestoreLastFrozen(InkDocument? ink) => LastFrozen = ink;
+
     /// <summary>Brings the last frozen screen back, with its undo steps.</summary>
     /// <returns>False if there is none, or the live screen is not in view.</returns>
     public bool Recall(TimeSpan now)

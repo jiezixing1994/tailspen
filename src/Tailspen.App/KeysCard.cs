@@ -34,9 +34,18 @@ internal sealed class KeysCard : FloatingWindow
     {
         _welcome = welcome;
         _place = null;
-        Content = Page();
+        Border page = Page();
+        Content = page;
         if (!IsVisible) Show();
         UpdateLayout();
+        // With large Windows scaling a small screen can be lower than the card.
+        Area screen = Screens.Free(Screens.At(Screens.Mouse.X, Screens.Mouse.Y));
+        double fit = Math.Min(screen.Width / Scale / ActualWidth, screen.Height / Scale / ActualHeight);
+        if (fit < 1)
+        {
+            page.LayoutTransform = new ScaleTransform(fit, fit);
+            UpdateLayout();
+        }
         Center();
         Raise();
     }
