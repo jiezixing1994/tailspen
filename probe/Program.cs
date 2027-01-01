@@ -27,6 +27,14 @@ static class P {
   }
   [STAThread] static void Main(string[] args) {
     if (args is ["beep"]) { var pl = new System.Media.SoundPlayer(new MemoryStream(Beep())); pl.Load(); for (int i = 0; i < 400; i++) { pl.Play(); Thread.Sleep(300); } return; }
+    if (args is ["long"]) {
+      var ui2 = new Thread(() => { form = new WF.Form { BackColor = System.Drawing.Color.Black, TopMost = true, FormBorderStyle = WF.FormBorderStyle.None, Bounds = new(0,0,1024,768) }; form.Show(); WF.Application.Run(form); }); ui2.SetApartmentState(ApartmentState.STA); ui2.Start(); Thread.Sleep(1000);
+      var r = new Recorder(new(Mon, SoundSource.Microphones()[0].Id, true, true, Path.GetFullPath("long"))); r.Started.Wait(9000);
+      var pl = new System.Media.SoundPlayer(new MemoryStream(Beep())); pl.Load(); var c = Stopwatch.StartNew();
+      for (int i = 0; i < 49; i++) { while (c.Elapsed.TotalSeconds < 1 + i * 10) Thread.Sleep(1); form.BeginInvoke(() => form.BackColor = System.Drawing.Color.White); pl.Play(); Thread.Sleep(100); form.BeginInvoke(() => form.BackColor = System.Drawing.Color.Black);
+        if (i % 8 == 0) { var me = Process.GetCurrentProcess(); Console.WriteLine($"{c.Elapsed.TotalSeconds:F0} s: memory {me.PrivateMemorySize64 / 1e6:F0} MB, handles {me.HandleCount}, file {r.Bytes / 1e6:F1} MB, length {r.Length}"); } }
+      Thread.Sleep(1000); r.Stop(); var l = r.Finished.Result; Console.WriteLine($"{l.Length} {l.Problem} {l.Files.Count}"); form.Invoke(form.Close);
+      string b64 = Convert.ToBase64String(File.ReadAllBytes(l.Files[0])); Console.WriteLine("BEGIN long"); for (int i = 0; i < b64.Length; i += 8000) Console.WriteLine(b64.Substring(i, Math.Min(8000, b64.Length - i))); Console.WriteLine("END"); return; }
     if (args.Length > 0) { Crash(args[0]); return; }
     var mics = SoundSource.Microphones();
     foreach (var m in mics) Console.WriteLine($"mic {m.Name} {m.Id}");
