@@ -120,7 +120,12 @@ public sealed class KeptDrawings : IDisposable
     {
         string folder = Path.Combine(_folder, $"{place} {DateTime.Now:yyyy-MM-dd HHmmss}");
         Directory.CreateDirectory(folder);
-        File.Move(PathOf(name), Path.Combine(folder, name + ".json"));
+        try { File.Move(PathOf(name), Path.Combine(folder, name + ".json")); }
+        catch
+        {
+            if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); // it is tried again every second
+            throw;
+        }
         _log($"A kept drawing was set aside ({name}): {folder}");
         if (name != Frozen) return;
         _picturesTo = folder;

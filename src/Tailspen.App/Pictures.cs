@@ -38,7 +38,7 @@ internal static class Pictures
     /// <summary>A PNG with one pixel for each pixel of the screen. Nothing holds the file afterwards.</summary>
     public static BitmapSource Read(string path)
     {
-        using FileStream file = File.OpenRead(path);
+        using var file = new MemoryStream(File.ReadAllBytes(path)); // the decoder can hold a file open for a while, and then it cannot be deleted
         var picture = new FormatConvertedBitmap(BitmapDecoder.Create(file, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0], PixelFormats.Bgr32, null, 0);
         byte[] pixels = new byte[picture.PixelWidth * 4 * picture.PixelHeight];
         picture.CopyPixels(pixels, picture.PixelWidth * 4, 0);
