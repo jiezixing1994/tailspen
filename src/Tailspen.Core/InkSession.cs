@@ -36,6 +36,7 @@ public sealed class InkSession
     private bool _mouseUsed;       // the mouse was used while the key was down, so it is a hold
     private bool _leaveWhenIdle;   // go to pointer, or off a frozen screen or board, once the mark is finished
     private bool _frozenUnderBoard;
+    private TimeSpan _typingFrom;  // the replay time at which the text was begun
     private InkDocument _frozenInk = new(fades: false);
     private readonly InkDocument _ordinaryInk = new(fades: true);
 
@@ -213,6 +214,7 @@ public sealed class InkSession
                 break;
             case Tool.Text:
                 TypingAt = at;
+                _typingFrom = Document.Time;
                 break;
             case Tool.Step:
                 int next = Document.Strokes.Select(s => s.Number).DefaultIfEmpty().Max() + 1;
@@ -249,7 +251,7 @@ public sealed class InkSession
         TypingAt = null;
         if (!string.IsNullOrWhiteSpace(text))
         {
-            var stroke = new Stroke(_nextId++, Style with { Tool = Tool.Text }, at, now) { Text = text, From = Document.Time };
+            var stroke = new Stroke(_nextId++, Style with { Tool = Tool.Text }, at, now) { Text = text, From = _typingFrom };
             stroke.Finish(end);
             Document.Add(stroke, now, onStill: Surface == Surface.Frozen);
         }

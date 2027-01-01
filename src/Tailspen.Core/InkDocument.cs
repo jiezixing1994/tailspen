@@ -18,15 +18,15 @@ public sealed class InkDocument(bool fades, bool replay = false)
     private static readonly TimeSpan EndInsteadOfRemove = TimeSpan.FromSeconds(1);
 
     /// <summary>One undo step.</summary>
-    /// <param name="Ended">Marks that now stop at <paramref name="EndedAt"/> instead of staying.</param>
-    private sealed record Change(IReadOnlyList<Stroke> Added, IReadOnlyList<Stroke> Removed, IReadOnlyList<Stroke> Ended, TimeSpan EndedAt, TimeSpan MadeAt);
+    /// <param name="Ended">Marks that now stop at <paramref name="EndedAt"/>, and when they stopped before.</param>
+    private sealed record Change(IReadOnlyList<Stroke> Added, IReadOnlyList<Stroke> Removed, IReadOnlyList<(Stroke Mark, TimeSpan? Before)> Ended, TimeSpan EndedAt, TimeSpan MadeAt);
 
     private readonly List<Stroke> _strokes = [];
     private readonly List<Change> _undo = [];
     private readonly List<Change> _redo = [];
     private readonly HashSet<Stroke> _faded = [];
     private readonly List<Stroke> _erasing = [];
-    private readonly List<Stroke> _ending = [];
+    private readonly List<(Stroke, TimeSpan?)> _ending = [];
     private List<Stroke> _visible = [];
 
     /// <summary>Marks on screen, oldest first.</summary>
@@ -117,11 +117,11 @@ public sealed class InkDocument(bool fades, bool replay = false)
 
     private void TakeAway(Stroke s)
     {
-        if (replay && s.Until is null && s.From < Time - EndInsteadOfRemove)
+        if (replay && s.Style.FadeAfter is null && s.From < Time - EndInsteadOfRemove)
         {
             // It was there for a while, and should be again when the user goes back.
+            _ending.Add((s, s.Until));
             s.Until = Time;
-            _ending.Add(s);
         }
         else
         {
@@ -167,15 +167,22 @@ public sealed class InkDocument(bool fades, bool replay = false)
 
     private bool Step(List<Change> from, List<Change> to, TimeSpan now, bool reverse)
     {
+        var passed = new HashSet<Stroke>();
         for (int i = from.Count - 1; i >= 0; i--)
         {
             Change change = from[i];
+            Stroke[] all = [.. change.Added, .. change.Removed, .. change.Ended.Select(e => e.Mark)];
             if (replay)
             {
                 // Only what the user can see or did just now. Other moments must not change out of sight.
-                bool near = now - change.MadeAt < UndoReach || change.Ended.Any(s => Time >= s.From) ||
+                bool near = now - change.MadeAt < UndoReach || change.Ended.Any(e => Time >= (reverse ? change.EndedAt : e.Mark.From) && (e.Before is not { } end || Time < end)) ||
                     change.Added.Concat(change.Removed).Any(s => s.IsAt(Time));
-                if (!near) continue;
+                // Steps of one mark only make sense in their own order, so none may overtake another.
+                if (!near || all.Any(passed.Contains))
+                {
+                    passed.UnionWith(all);
+                    continue;
+                }
             }
             from.RemoveAt(i);
 
@@ -186,7 +193,7 @@ public sealed class InkDocument(bool fades, bool replay = false)
 
             foreach (Stroke s in reverse ? added : removed) _strokes.Remove(s);
             foreach (Stroke s in reverse ? removed : added) Show(s, now);
-            foreach (Stroke s in change.Ended) s.Until = reverse ? null : change.EndedAt;
+            foreach ((Stroke s, TimeSpan? before) in change.Ended) s.Until = reverse ? before : change.EndedAt;
             to.Add(change with { MadeAt = now });
             Version++;
             ShowCurrent();

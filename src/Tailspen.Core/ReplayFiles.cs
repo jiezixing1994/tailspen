@@ -8,6 +8,9 @@ namespace Tailspen.Core;
 /// <param name="Window">Where League's window was. Marks are in screen pixels, so they only fit there.</param>
 public sealed record SavedReplay(IReadOnlyList<Stroke> Strokes, Area? Window);
 
+/// <summary>The file was written by a newer tailspen. Do not save over it.</summary>
+public sealed class NewerFileException() : IOException("These drawings were saved by a newer tailspen.");
+
 /// <summary>Keeps the drawings of each replay in a file of its own.</summary>
 public sealed class ReplayFiles(string folder)
 {
@@ -15,6 +18,9 @@ public sealed class ReplayFiles(string folder)
 
     /// <summary>Two lengths this close are the same replay.</summary>
     public static readonly TimeSpan LengthSlack = TimeSpan.FromSeconds(2);
+
+    /// <summary>Without knowing the players, only this close counts.</summary>
+    private static readonly TimeSpan LengthAlone = TimeSpan.FromSeconds(0.1);
 
     private static readonly JsonSerializerOptions Options = new() { Converters = { new JsonStringEnumConverter() }, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault };
 
@@ -25,18 +31,20 @@ public sealed class ReplayFiles(string folder)
 
     public string Folder => folder;
 
-    /// <summary>The file for a replay: the one it already has, or a new name.</summary>
-    /// <param name="fingerprint">From <see cref="ReplayState.Fingerprint"/>.</param>
-    public string PathFor(string fingerprint, TimeSpan length)
+    /// <summary>
+    /// The file for a replay: the one it already has, or a new name. A file name is who played, then the length in
+    /// seconds: "4f0c...-1873.4.json", or "unknown-1873.4.json" if League did not say who played.
+    /// </summary>
+    /// <param name="fingerprint">From <see cref="ReplayState.Fingerprint"/>, or null if it is not known.</param>
+    public string PathFor(string? fingerprint, TimeSpan length)
     {
-        if (Directory.Exists(folder))
-        {
-            var known = Directory.GetFiles(folder, fingerprint + "-*.json")
-                .Select(path => (Path: path, Ok: double.TryParse(Path.GetFileNameWithoutExtension(path)[(fingerprint.Length + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double s), Away: Math.Abs(s - length.TotalSeconds)))
-                .Where(f => f.Ok && f.Away <= LengthSlack.TotalSeconds).OrderBy(f => f.Away).ToList();
-            if (known.Count > 0) return known[0].Path;
-        }
-        return Path.Combine(folder, FormattableString.Invariant($"{fingerprint}-{length.TotalSeconds:0.0}.json"));
+        const string unknown = "unknown";
+        string[] paths = Directory.Exists(folder) ? Directory.GetFiles(folder, "*-*.json") : [];
+        var near = paths.Select(path => (Path: path, Parts: Path.GetFileNameWithoutExtension(path).Split('-', 2)))
+            .Select(f => (f.Path, Who: f.Parts[0], Away: double.TryParse(f.Parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double s) ? Math.Abs(s - length.TotalSeconds) : double.NaN))
+            .Where(f => f.Who == fingerprint ? f.Away <= LengthSlack.TotalSeconds : (fingerprint is null || f.Who == unknown) && f.Away <= LengthAlone.TotalSeconds)
+            .OrderBy(f => f.Who == fingerprint ? 0 : 1).ThenBy(f => f.Away).FirstOrDefault();
+        return near.Path ?? Path.Combine(folder, FormattableString.Invariant($"{fingerprint ?? unknown}-{length.TotalSeconds:0.0}.json"));
     }
 
     /// <summary>
@@ -54,7 +62,7 @@ public sealed class ReplayFiles(string folder)
         try
         {
             // The number first: the rest of a newer file may not fit, and that does not make it damaged.
-            if (JsonSerializer.Deserialize<Header>(text, Options)?.Format > CurrentFormat) throw new IOException("These drawings were saved by a newer tailspen.");
+            if (JsonSerializer.Deserialize<Header>(text, Options)?.Format > CurrentFormat) throw new NewerFileException();
             content = JsonSerializer.Deserialize<Content>(text, Options);
         }
         catch (Exception e) when (e is JsonException or NotSupportedException) { content = null; }

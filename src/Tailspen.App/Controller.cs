@@ -195,7 +195,8 @@ internal sealed class Controller : IDisposable
         if (Replay.IsConnected && Session.LiveInk.IsReplay)
             foreach (ScreenWindow w in _live) w.Ink.UpdateFading(Session.LiveInk, Now);
 
-        bool shows = Session.Surface == Surface.Live && Session.LiveInk.IsReplay && Session.LiveInk.Strokes.Count > 0;
+        // Not over the screenshot picker or the text box. It happens when they are gone.
+        bool shows = _picker is null && _editor is null && Session.Surface == Surface.Live && Session.LiveInk.IsReplay && Session.LiveInk.Strokes.Count > 0;
         if (shows && !_replayInkShows) RaiseLive();
         _replayInkShows = shows;
     }
@@ -321,6 +322,7 @@ internal sealed class Controller : IDisposable
         ConflictingKeys.Clear();
         foreach (Command command in Enum.GetValues<Command>())
         {
+            if (Settings.IsForReplay(command) && !Settings.LeagueReplays) continue;
             if (Add(command))
             {
                 // Letters are only taken while drawing, but a conflict should be known now, not mid-lesson.
@@ -492,7 +494,7 @@ internal sealed class Controller : IDisposable
         BackToLive();
         if (_save.IsEnabled) SaveNow();
         Replay.Close(Now);
-        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(4)); // the watchdog ends a longer wait
+        bool finished = Task.WaitAll([.. _recaps], TimeSpan.FromSeconds(3)); // the watchdog ends a longer wait
         return finished && _recaps.All(r => r.Result);
     }
 

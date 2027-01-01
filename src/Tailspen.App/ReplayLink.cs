@@ -9,26 +9,21 @@ namespace Tailspen.App;
 /// </summary>
 internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Action<string> tell) : IDisposable
 {
-    private static readonly TimeSpan SaveAfter = TimeSpan.FromSeconds(1), LookAfter = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan LookAfter = TimeSpan.FromMilliseconds(250);
 
     /// <summary>A seek does not always land exactly. This close to the drawing asked for, we are at it.</summary>
     private static readonly TimeSpan AtTarget = TimeSpan.FromSeconds(1.5);
 
     private readonly ReplayFiles _files = new(Path.Combine(Log.Folder, "replays"));
     private LeagueReplay? _league;
-    private ReplayState? _state;      // what League said at the last tick
-    private InkDocument? _ink;        // null while no replay is open
+    private ReplayDrawings? _drawings; // null while no replay is open
     private int _connection;
-    private string? _file;            // null until the replay is recognized and its drawings are loaded
-    private bool _mayNotSave;         // the file could not be opened, so it must not be replaced
-    private int _savedVersion;
-    private TimeSpan _saveAt = TimeSpan.MaxValue;
+    private string? _fingerprint;
     private TimeSpan _lookAt;
     private bool _inView;
-    private bool _resume;             // we paused the replay
-    private TimeSpan? _target;        // the drawing last gone to
-    private Area? _window;
-    private TimeSpan _length;
+    private bool _resume;              // we paused the replay
+    private TimeSpan? _target;         // the drawing last gone to
+    private string _trouble = "";
     private (int Version, int Marks, int Drawings) _counted = (-1, 0, 0);
     private (string, bool, bool) _shown;
 
@@ -36,7 +31,9 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     public event Action? Changed;
     public event Action<string>? Problem;
 
-    public bool IsConnected => _ink is not null;
+    public bool IsConnected => _drawings is not null;
+
+    public bool CanDelete => _drawings is { IsLoaded: true };
 
     /// <summary>The replay is open and not covered by another program.</summary>
     public bool IsInView => IsConnected && _inView;
@@ -44,8 +41,9 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     /// <summary>New marks belong to the replay right now.</summary>
     public bool IsKeeping => session.LiveInk.IsReplay;
 
-    public string Status => _ink is not { } ink ? _league?.State.Status ?? "Off"
-        : $"Connected. {Count(DrawingsIn(ink))}" + (_mayNotSave ? ". They cannot be saved" : _file is null ? ". Not saved: League has not said which replay this is" : "")
+    public string Status => _drawings is not { } d ? _league?.State.Status ?? "Not connected"
+        : $"Connected. {Count(DrawingsIn(d.Ink))}"
+          + (d.CannotBeSaved ? ". They cannot be saved" : d.Trouble.Length > 0 ? ". The file is busy, trying again" : d.IsLoaded ? "" : ". Recognizing the replay")
           + (_inView ? "" : ". Another program covers the replay");
 
     /// <summary>Asked for many times a second, so it only counts again after a change.</summary>
@@ -61,30 +59,18 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     {
         bool wanted = settings().LeagueReplays;
         if (wanted && _league is null) _league = new LeagueReplay();
-        else if (!wanted && _league is not null) Disconnect(now);
+        else if (!wanted && _league is not null)
+        {
+            Close(now);
+            _league.Dispose();
+            _league = null;
+        }
         Tick(now);
     }
 
     public void Tick(TimeSpan now)
     {
-        _state = _league?.State;
-        if (_ink is not null && (_state?.Connection ?? 0) != _connection && !Release(now)) return; // a frozen screen still shows it
-        if (_state is { IsConnected: true } state)
-        {
-            if (_ink is null) Open(state, now);
-            _length = state.Playback.Length;
-            if (_file is null && !_mayNotSave && state.Fingerprint is not null) Recognize(state);
-            if (now >= _lookAt)
-            {
-                _lookAt = now + LookAfter;
-                (_inView, Area? window) = LeagueWindow.Look(state.ProcessId);
-                _window = window ?? _window;
-            }
-            session.UseReplay(_inView && settings().KeepWithReplay ? _ink : null, now);
-            session.SetReplayTime(state.Time, state.Playback.IsRunning);
-            if (_ink!.Version != _savedVersion && _saveAt == TimeSpan.MaxValue) _saveAt = now + SaveAfter;
-            if (now >= _saveAt) Save();
-        }
+        Follow(_league?.State, now);
         // Also while searching, so Settings shows what is going on.
         var shown = (Status, IsInView, IsKeeping);
         if (shown == _shown) return;
@@ -92,91 +78,74 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
         Changed?.Invoke();
     }
 
+    private void Follow(ReplayState? state, TimeSpan now)
+    {
+        if (_drawings is not null && (state?.Connection ?? 0) != _connection && !Release(now)) return;
+        if (state is not { IsConnected: true }) return;
+        if (_drawings is null) Open(state, now);
+        ReplayDrawings d = _drawings!;
+        d.Length = state.Playback.Length;
+        _fingerprint = state.Fingerprint;
+        if (now >= _lookAt)
+        {
+            _lookAt = now + LookAfter;
+            (_inView, Area? window) = LeagueWindow.Look(state.ProcessId);
+            d.Window = window ?? d.Window;
+        }
+        if (d.Update(state.Fingerprint, now) && d.Ink.All.Count > 0)
+        {
+            bool moved = d is { SavedWindow: { } then, Window: { } here } && then != here;
+            tell(moved ? "League's window has moved, so your drawings may be off" : $"Replay connected: {Count(DrawingsIn(d.Ink))}");
+        }
+        Report(d);
+        session.UseReplay(_inView && settings().KeepWithReplay ? d.Ink : null, now);
+        session.SetReplayTime(state.Time, state.Playback.IsRunning);
+    }
+
     private void Open(ReplayState state, TimeSpan now)
     {
-        _ink = new InkDocument(fades: false, replay: true);
+        _drawings = new ReplayDrawings(_files, now);
         _connection = state.Connection;
-        _file = null;
-        _mayNotSave = false;
-        _savedVersion = 0;
         _counted = (-1, 0, 0);
-        _saveAt = TimeSpan.MaxValue;
         _lookAt = now;
         _target = null;
-        _window = null;
         _resume = false;
+        _trouble = "";
         tell("Replay connected");
     }
 
-    /// <summary>Loads the drawings of this replay. Nothing is saved before, or an older file could be lost.</summary>
-    private void Recognize(ReplayState state)
+    private void Report(ReplayDrawings d)
     {
-        try
-        {
-            string file = _files.PathFor(state.Fingerprint!, state.Playback.Length);
-            (IReadOnlyList<Stroke> strokes, Area? window) = ReplayFiles.Load(file);
-            _ink!.Load(strokes);
-            _file = file;
-            if (strokes.Count == 0) return;
-            _window ??= LeagueWindow.Look(state.ProcessId).Window;
-            bool moved = window is { } then && _window is { } here && then != here;
-            tell(moved ? "League's window has moved, so your drawings may be off" : $"Replay connected: {Count(Moments.Of(strokes).Count)}");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            _mayNotSave = true;
-            Log.Write("Could not open the drawings of a replay: " + e);
-            Problem?.Invoke("The saved drawings of this replay could not be opened. New ones work, but are not saved.");
-        }
+        if (d.Trouble == _trouble) return;
+        _trouble = d.Trouble;
+        if (_trouble.Length > 0) Log.Write("Drawings of a replay: " + _trouble);
+        if (d.CannotBeSaved) Problem?.Invoke("The saved drawings of this replay are from a newer tailspen. New ones work, but are not saved.");
     }
 
-    private void Save()
-    {
-        _saveAt = TimeSpan.MaxValue;
-        if (_ink is null || _file is null || _ink.Version == _savedVersion) return;
-        try
-        {
-            ReplayFiles.Save(_file, _ink.All, _length, _window);
-            _savedVersion = _ink.Version;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Tried again a second later, because a virus scanner may hold the file for a moment.
-            Log.Write("Could not save the drawings of a replay: " + e);
-        }
-    }
-
-    /// <summary>Lets go of the replay that was open.</summary>
-    /// <returns>False if its marks are still on a frozen screen or under a board.</returns>
+    /// <summary>Saves, and lets go of the replay that was open.</summary>
+    /// <returns>False if it has to be tried again: its marks are still on a frozen screen or under a board, or the file is busy.</returns>
     private bool Release(TimeSpan now)
     {
-        if (!session.UseReplay(null, now)) return false;
-        Save();
-        if (_file is not null && _ink!.Version != _savedVersion) Problem?.Invoke("The last drawings of this replay could not be saved.");
-        _ink = null;
+        ReplayDrawings d = _drawings!;
+        bool saved = d.Finish(_fingerprint, now);
+        Report(d);
+        if (!session.UseReplay(null, now) || !saved) return false;
+        if (d.HasUnsaved && !d.CannotBeSaved) Problem?.Invoke("The last drawings of this replay could not be saved.");
+        _drawings = null;
         _inView = false;
         return true;
     }
 
-    private void Disconnect(TimeSpan now)
-    {
-        Close(now);
-        _league?.Dispose();
-        _league = null;
-    }
-
-    /// <summary>Saves and lets go. Call when the live screen is showing.</summary>
+    /// <summary>Saves and lets go, for quitting and disconnecting. Waits a moment if it has to.</summary>
     public void Close(TimeSpan now)
     {
-        if (_ink is null) return;
-        _league?.Flush(TimeSpan.FromSeconds(1)); // the replay should go on if we paused it
+        if (_drawings is null) return;
+        _league?.Flush(TimeSpan.FromSeconds(0.5)); // the replay should go on if we paused it
+        for (int i = 0; i < 10 && !_drawings.Finish(_fingerprint, now); i++) Thread.Sleep(50);
         Release(now);
     }
 
-    public void DeleteDrawings()
-    {
-        _ink?.DeleteAll();
-    }
+    public void DeleteDrawings() => _drawings?.Ink.DeleteAll();
 
     // --- Playing
 
@@ -184,8 +153,8 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     /// <returns>False if no playing replay is in view, so something else may need pausing.</returns>
     public bool PauseForFreeze()
     {
-        if (!IsInView || _state is not { Playback.Paused: false }) return false;
-        _league!.Pause();
+        if (!IsInView || _league is null || _league.IsPaused) return false;
+        _league.Pause();
         return _resume = true;
     }
 
@@ -203,9 +172,9 @@ internal sealed class ReplayLink(InkSession session, Func<Settings> settings, Ac
     /// <returns>False if there is none.</returns>
     public bool GoToDrawing(int direction)
     {
-        if (_ink is null || _league?.State is not { IsConnected: true } state) return false;
+        if (_drawings is null || _league?.State is not { IsConnected: true } state) return false;
         bool atTarget = _target is { } t && (state.Busy || state.Playback.Paused && (state.Time - t).Duration() < AtTarget);
-        IReadOnlyList<TimeSpan> moments = Moments.Of(_ink.All);
+        IReadOnlyList<TimeSpan> moments = Moments.Of(_drawings.Ink.All);
         int i = Moments.Find(moments, atTarget ? _target!.Value : state.Time, direction);
         if (i < 0)
         {

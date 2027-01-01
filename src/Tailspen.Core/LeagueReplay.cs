@@ -38,7 +38,8 @@ public sealed class LeagueReplay : IDisposable
     private readonly Task _work;
     private volatile ReplayState _state;
     private int _connections;
-    private int _ordersOpen;
+    private volatile int _ordersOpen;
+    private volatile bool _orderedPause;
 
     public LeagueReplay(string address = Address, TimeSpan? patience = null)
     {
@@ -53,14 +54,18 @@ public sealed class LeagueReplay : IDisposable
 
     public ReplayState State => _ordersOpen > 0 && !_state.Busy ? _state with { Busy = true } : _state;
 
-    public void Pause() => Order("""{"paused":true}""");
-    public void Play() => Order("""{"paused":false}""");
+    /// <summary>Paused, or about to be because of an order that is still under way.</summary>
+    public bool IsPaused => _ordersOpen > 0 ? _orderedPause : _state.Playback.Paused;
+
+    public void Pause() => Order("""{"paused":true}""", pause: true);
+    public void Play() => Order("""{"paused":false}""", pause: false);
 
     /// <summary>Goes to a replay time and pauses there.</summary>
-    public void Show(TimeSpan time) => Order(JsonSerializer.Serialize(new { time = time.TotalSeconds, paused = true }));
+    public void Show(TimeSpan time) => Order(JsonSerializer.Serialize(new { time = time.TotalSeconds, paused = true }), pause: true);
 
-    private void Order(string json)
+    private void Order(string json, bool pause)
     {
+        _orderedPause = pause;
         Interlocked.Increment(ref _ordersOpen);
         _orders.Enqueue(json);
         _wake.Release();
@@ -173,8 +178,9 @@ public sealed class LeagueReplay : IDisposable
     internal static string? Fingerprint(JsonElement players)
     {
         if (players.ValueKind != JsonValueKind.Array || players.GetArrayLength() == 0) return null;
-        List<string> lines = [.. players.EnumerateArray().Select(p => string.Join('|', Text(p, "team"), Text(p, "riotId", "summonerName"), Text(p, "rawChampionName", "championName")))];
-        if (lines.Any(l => l.Length < 4)) return null; // not filled in yet
+        List<string[]> who = [.. players.EnumerateArray().Select(p => new[] { Text(p, "team"), Text(p, "riotId", "summonerName"), Text(p, "rawChampionName", "championName") })];
+        if (who.Any(p => p.Contains(""))) return null; // not filled in yet
+        IEnumerable<string> lines = who.Select(p => string.Join('|', p));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines.Order(StringComparer.Ordinal)))))[..24].ToLowerInvariant();
 
         static string Text(JsonElement player, params string[] names)

@@ -245,4 +245,73 @@ public class ReplayInkTests
         _s.Undo(_now);
         Assert.Equal(7, Assert.Single(_ink.All).Points[0].Y);
     }
+
+    [Fact]
+    public void Clearing_a_staying_mark_twice_shortens_it_twice_and_undo_goes_back_step_by_step()
+    {
+        Go(300); Draw(tool: Tool.Step, fade: null);
+        Go(1200); _s.Clear(_now);
+        Go(400); _s.Clear(_now);
+        Assert.Equal(Sec(400), Assert.Single(_ink.All).Until);
+        _now += TimeSpan.FromMinutes(1);
+        Go(1250);
+        Assert.False(_s.Undo(_now)); // would only change something out of sight
+        Go(500);
+        Assert.True(_s.Undo(_now));
+        Assert.Equal((1, Sec(1200)), (Visible, _ink.All[0].Until!.Value));
+        Go(1250);
+        _now += TimeSpan.FromMinutes(1);
+        Assert.True(_s.Undo(_now));
+        Assert.Equal(1, Visible);
+    }
+
+    [Fact]
+    public void Undo_and_redo_at_changing_moments_never_double_or_lose_a_mark()
+    {
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            var session = new InkSession();
+            var ink = new InkDocument(false, replay: true);
+            TimeSpan now = TimeSpan.Zero;
+            session.UseReplay(ink, now);
+            session.SetDrawing(true, now);
+            var made = new HashSet<Stroke>();
+            int undos = 0;
+            for (int i = 0; i < 60; i++)
+            {
+                now += Sec(random.Next(15));
+                session.SetReplayTime(Sec(10 + random.Next(8)), false);
+                session.Style = new InkStyle(random.Next(4) == 0 ? Tool.Eraser : Tool.Arrow, 0, 6, random.Next(3) == 0 ? null : Sec(3));
+                switch (random.Next(6))
+                {
+                    case 0: session.Undo(now); undos++; break;
+                    case 1: session.Redo(now); break;
+                    case 2: session.Clear(now); break;
+                    default:
+                        session.PointerDown(new(0, random.Next(30)), now);
+                        session.PointerMove(new(50, random.Next(30)), now);
+                        session.PointerUp(now);
+                        break;
+                }
+                made.UnionWith(ink.All);
+                Assert.Equal(ink.All.Count, ink.All.Distinct().Count());
+                Assert.Equal(ink.All.OrderBy(s => s.Id), ink.All);
+                Assert.Equal(ink.All.Where(s => s.IsAt(ink.Time)), ink.Strokes);
+            }
+            Assert.True(undos > 0 && made.Count > 0);
+        }
+    }
+
+    [Fact]
+    public void Text_belongs_to_the_moment_it_was_begun()
+    {
+        Go(10);
+        _s.SetDrawing(true, _now);
+        _s.Style = new InkStyle(Tool.Text, 0, 30, Sec(3));
+        _s.PointerDown(new(5, 5), _now);
+        Go(18);
+        _s.FinishTyping("here", new(60, 40), _now);
+        Assert.Equal((Sec(10), Sec(21)), (_ink.All[0].From, _ink.All[0].Until));
+    }
 }

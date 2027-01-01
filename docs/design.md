@@ -43,16 +43,17 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 League -> LeagueReplay (own thread) -> ReplayState -> ReplayLink.Tick -> InkSession.UseReplay, SetReplayTime
 ```
 
-`LeagueReplay` asks Riot's Replay API on this computer for the time, ten times a second. `ReplayLink` gives the session a replay document in place of the ordinary live one, and loads and saves it. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
+`LeagueReplay` asks Riot's Replay API on this computer for the time, ten times a second. `ReplayLink` gives the session a replay document in place of the ordinary live one. `ReplayDrawings` recognizes the replay, loads its marks and saves them. A replay document holds the marks of the whole replay and shows those of the current time (`Stroke.From` to `Until`).
 
 - **Frozen screen:** it uses the same document with its time held, so nothing is copied and undo carries over. A mark drawn there with fading off still ends after 3 seconds, or it would cover the rest of the replay.
 - **Nothing fades while the replay stands still.** Half-faded marks return to full strength, or a freeze could hold an almost invisible one.
 - **Clearing a mark that stays** ends it at that time instead of removing it. It was useful earlier in the replay.
-- **Undo** skips changes the user cannot see, unless they are under 10 seconds old.
+- **Undo** skips changes the user cannot see, unless they are under 10 seconds old. It never lets one step of a mark overtake another step of the same mark.
 - **Ordinary ink keeps fading behind a replay,** so old marks do not pop up when the replay closes.
 - **The document only changes on the live screen with no mark under way.** If League closes during a freeze, the marks are let go after it.
 - **Nothing is saved before the replay is recognized and its file is loaded.** Otherwise a new mark could replace an old file. Marks drawn before that are kept and join the loaded ones.
-- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored.
+- **Recognizing:** a code made from the players, sides and champions, plus the length. League does not name the replay. No player names are stored. If League has not said who played after 10 seconds, the exact length alone has to do.
+- **A busy file is tried again,** while loading, saving and for 5 seconds after the replay was closed. Only a file from a newer tailspen is left alone for good.
 - **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
 - **Another program in front of League:** marks are ordinary there. `LeagueWindow` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never opens the process.
 - **The certificate check is off for this connection only.** League signs its own, and the address is always this computer.

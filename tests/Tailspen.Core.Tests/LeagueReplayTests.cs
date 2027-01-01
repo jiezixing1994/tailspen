@@ -49,11 +49,12 @@ public sealed class LeagueReplayTests : IDisposable
     {
         LeagueReplay r = Connect();
         r.Pause();
-        Assert.True(r.State.Busy);
+        Assert.True(r.State.Busy && r.IsPaused);
         Until(() => r.State is { Busy: false, Playback.Paused: true });
         r.Show(TimeSpan.FromSeconds(754.25));
         Until(() => r.State is { Busy: false, Playback.Time.TotalSeconds: 754.25 });
         r.Play();
+        Assert.False(r.IsPaused);
         Until(() => r.State is { Busy: false, Playback.Paused: false });
         Assert.Equal(["""{"paused":true}""", """{"time":754.25,"paused":true}""", """{"paused":false}"""], _league.Orders);
     }
@@ -133,6 +134,7 @@ public sealed class LeagueReplayTests : IDisposable
         Assert.NotEqual(Print($"[{a},{b}]"), Print($"[{a}]"));
         Assert.Null(Print("""[{"team":""}]"""));
         Assert.Null(Print("""{"error":1}"""));
+        Assert.Null(Print($$"""[{{a}},{"team":"CHAOS","riotId":"","championName":""}]"""));
     }
 
     [Fact]

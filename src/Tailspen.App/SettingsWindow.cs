@@ -129,6 +129,8 @@ internal sealed class SettingsWindow : Window
             if (!S.LeagueReplays && !LeagueSetup.TurnOn(this)) return;
             S.LeagueReplays = !S.LeagueReplays;
             _app.ApplySettings();
+            _app.RegisterKeys();
+            ShowConflicts();
             connect.Content = S.LeagueReplays ? "Disconnect from League" : "Connect to League";
         };
         _deleteDrawings = new Button { Content = "Delete this replay's drawings" };
@@ -147,7 +149,7 @@ internal sealed class SettingsWindow : Window
     {
         if (_league is null) return;
         _league.Text = S.LeagueReplays ? _app.Replay.Status : "Not connected";
-        _deleteDrawings!.Visibility = _app.Replay.IsConnected ? Visibility.Visible : Visibility.Collapsed;
+        _deleteDrawings!.Visibility = _app.Replay.CanDelete ? Visibility.Visible : Visibility.Collapsed;
         _keep!.IsChecked = S.KeepWithReplay;
     }
 
