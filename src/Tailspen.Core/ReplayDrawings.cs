@@ -14,6 +14,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
     private string? _file; // null until the replay is recognized and its file is loaded
     private bool _byLengthAlone; // League has not said who played, so this may not be the replay's own file
     private string? _replaced;   // the file used until League did
+    private bool _newer;
     private int _savedVersion;
     private TimeSpan? _saveAt;
     private TimeSpan _loadAt;
@@ -68,8 +69,9 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         try
         {
             string file = files.PathFor(fingerprint, Length);
+            if (file == _file) return true;
             SavedReplay saved = ReplayFiles.Load(file, Ink.All.Select(s => s.Id).Append(0).Min());
-            Ink.Load(saved.Strokes);
+            Ink.Load(saved.Strokes.Where(s => !Ink.All.Any(s.IsCopyOf))); // a move that was cut short leaves copies
             SavedWindow = saved.Window;
             _file = file;
             _byLengthAlone = fingerprint is null;
@@ -79,7 +81,8 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // A virus scanner or backup can hold the file for a moment. Only a newer file stays closed to us.
-            CannotBeSaved = e is NewerFileException;
+            _newer = e is NewerFileException;
+            CannotBeSaved = _newer && !IsLoaded;
             Trouble = e.Message;
             _loadAt = now + TryAgainAfter;
             return false;
@@ -90,11 +93,9 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
     private void MoveToOwnFile(string fingerprint, TimeSpan now)
     {
         string before = _file!;
-        if (files.PathFor(fingerprint, Length) != before)
-        {
-            if (!Load(fingerprint, now)) return;
-            _replaced = before;
-        }
+        // A newer file cannot be joined, so then these drawings stay where they are.
+        if (!Load(fingerprint, now) && !_newer) return;
+        if (_file != before) _replaced = before;
         _byLengthAlone = false;
     }
 
@@ -103,7 +104,7 @@ public sealed class ReplayDrawings(ReplayFiles files, TimeSpan opened)
         try
         {
             ReplayFiles.Save(_file!, Ink.All, Length, Window ?? SavedWindow);
-            if (_replaced is not null) ReplayFiles.DeleteUnknown(_replaced);
+            if (_replaced is not null) ReplayFiles.SetAside(_replaced);
             _replaced = null;
             _savedVersion = Ink.Version;
             _saveAt = null;

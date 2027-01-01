@@ -86,10 +86,15 @@ public sealed class ReplayFiles(string folder)
         File.Move(fresh, path, overwrite: true);
     }
 
-    /// <summary>Removes a file whose drawings are now in the replay's own file. One that names other players stays.</summary>
-    public static void DeleteUnknown(string path)
+    /// <summary>
+    /// Renames a file whose drawings are now in the replay's own file. Not deleted: another replay of the same
+    /// length could have used it too. One that names other players stays.
+    /// </summary>
+    public static void SetAside(string path)
     {
-        if (Path.GetFileName(path).StartsWith(Unknown + "-", StringComparison.Ordinal)) File.Delete(path);
+        if (!Path.GetFileName(path).StartsWith(Unknown + "-", StringComparison.Ordinal)) return;
+        try { File.Move(path, Path.ChangeExtension(path, ".moved"), overwrite: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // the drawings are safe either way
     }
 
     private static bool IsGood(Mark? m) =>

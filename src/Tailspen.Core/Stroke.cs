@@ -63,6 +63,15 @@ public sealed class Stroke
     /// <summary>True if the mark shows at this replay time.</summary>
     public bool IsAt(TimeSpan time) => time >= From - EarlyShow && (Until is not { } until || time < until);
 
+    /// <summary>The same mark, read from another file. Files keep a tenth of a pixel.</summary>
+    public bool IsCopyOf(Stroke other)
+    {
+        return (From - other.From).Duration() < TimeSpan.FromMilliseconds(1) && Style == other.Style && Text == other.Text && Number == other.Number &&
+            Points.Count == other.Points.Count && Points.Zip(other.Points).All(p => Near(p.First, p.Second)) && Near(Tip, other.Tip);
+
+        static bool Near(InkPoint a, InkPoint b) => Math.Abs(a.X - b.X) < 0.11 && Math.Abs(a.Y - b.Y) < 0.11;
+    }
+
     /// <summary>Like <see cref="Fade"/>, on the replay clock.</summary>
     public double FadeAt(TimeSpan time) => Until is { } until ? Math.Clamp((until - time) / FadeDuration, 0, 1) : 1;
 

@@ -88,9 +88,32 @@ public sealed class ReplayDrawingsTests : IDisposable
         d.Update("abc", Sec(13));
         d.Update("abc", Sec(14));
         Assert.False(d.HasUnsaved);
-        Assert.Single(Directory.GetFiles(_folder));
+        string old = Assert.Single(Directory.GetFiles(_folder, "*.moved"));
+        Assert.Single(Directory.GetFiles(_folder, "*.json"));
         Assert.Equal([10, 20], Saved().Order());
         Assert.Equal(2, d.Ink.All.Select(s => s.Id).Distinct().Count());
+
+        File.Move(old, Path.ChangeExtension(old, ".json")); // as if the program ended halfway
+        d = Open(1801);
+        Assert.True(d.Update(null, ReplayDrawings.WaitForPlayers));
+        d.Update("abc", Sec(11));
+        Assert.True(d.Finish("abc", Sec(12)));
+        Assert.Equal([10, 20], Saved().Order());
+    }
+
+    [Fact]
+    public void Drawings_stay_where_they_are_if_the_replays_own_file_is_newer()
+    {
+        ReplayDrawings d = Open(1801);
+        Assert.True(d.Update(null, ReplayDrawings.WaitForPlayers));
+        string newer = Path.Combine(_folder, "abc-1800.0.json");
+        File.WriteAllText(newer, """{"Format":99}""");
+        d.Update("abc", Sec(11));
+        Assert.False(d.CannotBeSaved);
+        Draw(d, 20);
+        Assert.True(d.Finish("abc", Sec(12)));
+        Assert.Equal([20], Saved(null, 1801));
+        Assert.Equal("""{"Format":99}""", File.ReadAllText(newer));
     }
 
     [Fact]
