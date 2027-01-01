@@ -35,7 +35,7 @@ Leaving never happens in the middle of a mark. It waits for the mouse button, or
 - **The toolbar asks for the mouse position on a timer.** Mouse events do not arrive over see-through pixels.
 - **A watchdog ends the program if its interface hangs for about 6 seconds.** A hung window over the whole screen would lock the user out.
 - **Settings that could not be opened are never saved over.** Damaged ones are kept as `settings.broken.json`.
-- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. It is only used when no followed replay or video is in view.
+- **Media pause acts only when exactly one player is playing.** With two, a guess could stop the wrong one. It is not used when a followed replay or video is in view and playing.
 
 ## Replays and videos
 
@@ -61,7 +61,7 @@ Both sources are an `IClock` with a thread of its own. They read the time ten ti
 - **A freeze belongs to what was in view,** also for marks on another monitor's still.
 - **A busy file is tried again,** while loading, saving and for 5 seconds after the replay was closed. Only a file from a newer tailspen is left alone for good.
 - **Orders wait while League is seeking,** and go through the same loop as the questions, so an answer from before a seek is never taken for the new time.
-- **Another program in front of League:** marks are ordinary there. `LeagueWindow` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never opens the process.
+- **Another program in front of League:** marks are ordinary there. `TopWindows` goes through the windows from front to back and ignores see-through overlays. It uses the process number League reports and never looks the process up. Only windows built like a browser's are asked which program they belong to.
 - **The certificate check is off for this connection only.** League signs its own, and the address is always this computer.
 
 ### Videos
@@ -74,7 +74,7 @@ Windows keeps a list of what is playing, for the media keys. `WindowsMedia` read
 - **Recognizing:** a code made from name and channel, plus the length. Files have no channel and need the exact length, because many are called `1.mp4`. The names are not stored. Videos have a folder of their own, so they never mix with replays.
 - **A browser shares one thing at a time.** Music started in another tab takes the place of the video. Every order looks the video up again first, so it cannot reach another tab.
 - **At the end Chromium stops sharing the video.** The drawings stay until the tab goes, and the time is the end.
-- **A length that grows as fast as time passes** is a live stream, which has no fixed time to tie marks to.
+- **A length that grows as fast as time passes** is a live stream, which has no fixed time to tie marks to. It can be followed once it has stopped growing for a minute and is not at its end.
 - **Chromium shares nothing that has no sound,** or that never played with sound on.
 
 ## Docking

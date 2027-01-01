@@ -162,7 +162,16 @@ public class VideoClockTests
         Settle(Video("Stream", at: 3590, length: 3600));
         Assert.False(See(20, Video("Stream", at: 3610, length: 3620)).IsConnected);
         Assert.False(See(30, Video("Stream", at: 3615, length: 3620)).IsConnected);
-        Assert.True(See(31, Video("Stream", at: 3615, length: 3620)).IsConnected);
+        Assert.False(See(31, Video("Stream", at: 3615, length: 3620)).IsConnected); // at its end it may grow yet
+        Assert.True(See(1, Video("Stream", at: 100, length: 3620)).IsConnected);
+    }
+
+    [Fact]
+    public void A_stream_that_grows_in_small_steps_is_noticed()
+    {
+        Settle(Video("Stream", at: 3590, length: 3600));
+        for (int i = 1; i <= 5; i++) See(1, Video("Stream", at: 3590 + i, length: 3600 + i));
+        Assert.False(See(0.1, Video("Stream", at: 3595, length: 3605)).IsConnected);
     }
 
     [Fact]

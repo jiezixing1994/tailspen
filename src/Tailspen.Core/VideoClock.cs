@@ -10,7 +10,7 @@ namespace Tailspen.Core;
 /// <param name="Position">The time at the moment of reading, not at the browser's last update.</param>
 public sealed record SharedMedia(string App, string Name, string Artist, TimeSpan Position, TimeSpan Length, double Speed, bool Playing, bool CanSeek)
 {
-    internal bool IsSameAs(SharedMedia other) =>
+    public bool IsSameAs(SharedMedia other) =>
         App == other.App && Name == other.Name && Artist == other.Artist && (Length - other.Length).Duration() <= LengthSlack;
 
     /// <summary>
@@ -36,6 +36,7 @@ public sealed class VideoClock
 
     private int _connection;       // 0 until the video has settled
     private SharedMedia? _video;   // as last read
+    private SharedMedia? _first;   // as first read: its length is the one to compare with, or a stream could grow unseen in small steps
     private long _since, _read;
     private (string App, string Name)? _live;
 
@@ -52,7 +53,7 @@ public sealed class VideoClock
         if (open is null)
         {
             // Another tab is in front for a moment. The video is hidden, but still the same.
-            if (Video is { } known && media.FirstOrDefault(known.IsSameAs) is { } hidden)
+            if (Video is { } known && media.FirstOrDefault(_first!.IsSameAs) is { } hidden)
             {
                 _video = hidden;
                 _read = now;
@@ -68,19 +69,21 @@ public sealed class VideoClock
             return Nothing(media.Count > 0 ? "No video in front" : "No video found. It has to play in Chrome or Edge, with sound");
         }
 
-        if (_video is null || !open.IsSameAs(_video))
+        if (_first is null || !open.IsSameAs(_first))
         {
             // A live stream grows as fast as time passes. Every length would look like another video. After an
             // advertisement the length changes too, but not by the time that passed.
-            if (_video is { } last && last.App == open.App && last.Name == open.Name && open.Length > last.Length && open.Position > last.Position &&
-                (open.Length - last.Length - Stopwatch.GetElapsedTime(_since, now)).Duration() < LiveSlack)
+            if (_first is { } first && first.App == open.App && first.Name == open.Name && open.Length > first.Length && open.Position > _video!.Position &&
+                (open.Length - first.Length - Stopwatch.GetElapsedTime(_since, now)).Duration() < LiveSlack)
                 _live = (open.App, open.Name);
             _connection = 0;
             _since = now;
+            _first = open;
         }
         _video = open;
         _read = now;
-        if (_live is not null && Stopwatch.GetElapsedTime(_since, now) > LiveUntil) _live = null; // it stopped growing
+        // It stopped growing. At its end that is no proof, because some streams grow in large steps.
+        if (_live is not null && Stopwatch.GetElapsedTime(_since, now) > LiveUntil && open.Position < open.Length - LiveUntil) _live = null;
         if (_live == (open.App, open.Name) || !open.CanSeek || open.Name.Length == 0 || open.Length <= TimeSpan.Zero) return Nothing("This video cannot be followed. Live streams have no fixed time", keep: true);
         _live = null;
         if (_connection == 0 && Stopwatch.GetElapsedTime(_since, now) >= SettleTime) _connection = ReplayState.NewConnection();
@@ -97,7 +100,7 @@ public sealed class VideoClock
     private ReplayState Nothing(string status, bool keep = false)
     {
         _connection = 0;
-        if (!keep) _video = null;
+        if (!keep) _video = _first = null;
         return ReplayState.None(status);
     }
 

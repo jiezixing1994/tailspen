@@ -151,7 +151,7 @@ internal sealed class WindowsMedia : IClock
     private async Task<(Player Player, SharedMedia Media)?> FindAsync(SharedMedia video)
     {
         foreach ((Player player, SharedMedia media) in await ReadAsync())
-            if (media.App == video.App && media.Name == video.Name && media.Artist == video.Artist && (media.Length - video.Length).Duration() <= ReplayFiles.LengthSlack) return (player, media);
+            if (media.IsSameAs(video)) return (player, media);
         return null;
     }
 

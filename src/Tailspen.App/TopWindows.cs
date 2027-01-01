@@ -11,6 +11,17 @@ internal readonly record struct TopWindow(nint Handle, int Process, Native.RECT 
     public (int X, int Y) Middle => ((Rect.Left + Rect.Right) / 2, (Rect.Top + Rect.Bottom) / 2);
     public bool Holds((int X, int Y) p) => !Minimized && p.X >= Rect.Left && p.X < Rect.Right && p.Y >= Rect.Top && p.Y < Rect.Bottom;
 
+    /// <summary>"chrome" or "msedge" if it is a window of those, or null. Other programs, League above all, are never looked up.</summary>
+    public unsafe string? Browser
+    {
+        get
+        {
+            char* text = stackalloc char[64];
+            if (new string(text, 0, Native.GetClassName(Handle, text, 64)) != "Chrome_WidgetWin_1") return null; // everything built on Chromium
+            return TopWindows.NameOf(Process) is "chrome" or "msedge" and var name ? name : null;
+        }
+    }
+
     public unsafe string Title
     {
         get
@@ -21,7 +32,7 @@ internal readonly record struct TopWindow(nint Handle, int Process, Native.RECT 
     }
 }
 
-/// <summary>Finds out what the user is looking at. No other program is opened or asked; Windows knows all of this.</summary>
+/// <summary>Finds out what the user is looking at. Windows knows all of this, so no program is asked.</summary>
 internal static class TopWindows
 {
     private static readonly ConcurrentDictionary<int, string> Names = new();
@@ -47,10 +58,10 @@ internal static class TopWindows
     }
 
     public static IReadOnlyList<BrowserWindow> Browsers() =>
-        [.. All().Where(w => !w.Minimized).Select(w => (Window: w, Name: NameOf(w.Process))).Where(w => w.Name is "chrome" or "msedge").Select(w => new BrowserWindow(w.Name, w.Window.Title))];
+        [.. from w in All() where !w.Minimized let browser = w.Browser where browser is not null select new BrowserWindow(browser, w.Title)];
 
     /// <summary>The program a process runs, such as "chrome". Empty if it is gone.</summary>
-    public static string NameOf(int process)
+    internal static string NameOf(int process)
     {
         // Finding a name is slow, but Windows gives the numbers of closed programs to new ones.
         if (Environment.TickCount64 - Interlocked.Read(ref _namesSince) > 5000)

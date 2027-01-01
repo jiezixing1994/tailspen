@@ -47,7 +47,7 @@ internal sealed class ReplayLink : IDisposable
     private readonly Source[] _sources;
     private Source? _view;      // what the user is looking at
     private bool _elsewhere;    // the last mark was made beside it
-    private (Source Source, int Connection)? _resume; // we paused this
+    private (Source Source, ReplayState State)? _resume; // we paused this
     private TimeSpan _lookAt;
     private (string, string, bool, bool) _shown;
 
@@ -57,7 +57,7 @@ internal sealed class ReplayLink : IDisposable
         _settings = settings;
         _tell = tell;
         _league = new("Replay", "replays", (s, w) => w.Process == s.Clock?.State.ProcessId);
-        _videos = new("Video", "videos", (s, w) => s.Clock is WindowsMedia { Video: { } v } && TopWindows.NameOf(w.Process) == v.App && VideoClock.IsTitleOf(w.Title, v.Name));
+        _videos = new("Video", "videos", (s, w) => s.Clock is WindowsMedia { Video: { } v } && w.Browser == v.App && VideoClock.IsTitleOf(w.Title, v.Name));
         _sources = [_league, _videos];
     }
 
@@ -256,15 +256,17 @@ internal sealed class ReplayLink : IDisposable
     /// <returns>False if none is playing there, so something else may need pausing.</returns>
     public bool PauseForFreeze()
     {
-        if (_view is not { State: not null, Clock: { IsPaused: false } clock }) return false;
+        if (_view is not { State: { } state, Clock: { IsPaused: false } clock }) return false;
         clock.Pause();
-        _resume = (_view, _view.Connection);
+        _resume = (_view, state);
         return true;
     }
 
     public void ResumeAfterFreeze()
     {
-        if (_resume is { } r && r.Source.State?.Connection == r.Connection) r.Source.Clock!.Play();
+        // After a short error in Windows the same video has a new connection.
+        if (_resume is { } r && r.Source.Clock?.State is { IsConnected: true } now && (now.Connection == r.State.Connection ||
+            now.Fingerprint is not null && now.Fingerprint == r.State.Fingerprint && (now.Playback.Length - r.State.Playback.Length).Duration() <= now.LengthSlack)) r.Source.Clock.Play();
         _resume = null;
     }
 

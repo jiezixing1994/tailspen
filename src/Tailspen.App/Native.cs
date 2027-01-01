@@ -135,6 +135,9 @@ internal static partial class Native
     [LibraryImport("user32", EntryPoint = "GetWindowTextW")]
     public static unsafe partial int GetWindowText(nint hwnd, char* text, int size);
 
+    [LibraryImport("user32", EntryPoint = "GetClassNameW")]
+    public static unsafe partial int GetClassName(nint hwnd, char* text, int size);
+
     [LibraryImport("user32", EntryPoint = "PostMessageW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool PostMessage(nint hwnd, int message, nint wParam, nint lParam);
