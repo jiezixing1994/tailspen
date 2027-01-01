@@ -83,14 +83,6 @@ internal sealed class RecorderCard : FloatingWindow
         }
     }
 
-    /// <summary>What the card looks like. Windows leaves it out of every copy of the screen.</summary>
-    internal System.Windows.Media.Imaging.BitmapSource Picture()
-    {
-        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(ActualWidth * 2), (int)(ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
-        picture.Render((Visual)Content);
-        return Theme.Frozen(picture);
-    }
-
     // --- What the key and the toolbar button do
 
     /// <summary>The hotkey: opens the card, then starts, then stops.</summary>

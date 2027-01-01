@@ -46,6 +46,7 @@ internal sealed class SettingsWindow : Window
             var choice = new RadioButton { Style = Theme.Style("Choice"), GroupName = "settings", Content = name, IsChecked = topic == _topic, Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 0, 0, 2), HorizontalContentAlignment = HorizontalAlignment.Left };
             choice.Checked += (_, _) => Open(topic);
             topics.Children.Add(choice);
+            _topics.Add(choice);
         }
         var side = new Border { Background = Theme.Brush("Side"), BorderBrush = Theme.Brush("Line"), BorderThickness = new Thickness(0, 0, 1, 0), Child = topics };
         DockPanel.SetDock(side, Dock.Left);
@@ -62,6 +63,7 @@ internal sealed class SettingsWindow : Window
         Build();
     }
 
+    private readonly List<RadioButton> _topics = [];
     private CheckBox? _vertical;
     private Settings S => _app.Settings;
 
@@ -97,7 +99,7 @@ internal sealed class SettingsWindow : Window
     }
 
     /// <summary>For pictures in the documentation.</summary>
-    internal void ShowPage(int number) => Open((Topic)number);
+    internal void ShowPage(int number) => _topics[number].IsChecked = true;
 
     private void Build()
     {

@@ -38,14 +38,15 @@ internal sealed class KeysCard : FloatingWindow
         Content = page;
         if (!IsVisible) Show();
         UpdateLayout();
-        // With large Windows scaling a small screen can be lower than the card.
+        Center(); // onto the mouse's monitor first, for its scaling
+        // With large Windows scaling a small screen can be lower than the card. Windows also cuts the window to
+        // the screen, so the page tells its size itself.
+        page.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Size size = page.DesiredSize;
         Area screen = Screens.Free(Screens.At(Screens.Mouse.X, Screens.Mouse.Y));
-        double fit = Math.Min(screen.Width / Scale / ActualWidth, screen.Height / Scale / ActualHeight);
-        if (fit < 1)
-        {
-            page.LayoutTransform = new ScaleTransform(fit, fit);
-            UpdateLayout();
-        }
+        double fit = Math.Min(screen.Width / Scale / size.Width, screen.Height / Scale / size.Height);
+        if (fit < 1) page.LayoutTransform = new ScaleTransform(fit, fit);
+        UpdateLayout();
         Center();
         Raise();
     }

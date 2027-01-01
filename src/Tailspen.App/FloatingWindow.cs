@@ -61,6 +61,14 @@ internal abstract class FloatingWindow : Window
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOMOVE | Native.SWP_NOACTIVATE);
     }
 
+    /// <summary>What it looks like. Windows leaves windows hidden from students out of every copy of the screen.</summary>
+    internal System.Windows.Media.Imaging.BitmapSource Picture()
+    {
+        var picture = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(ActualWidth * 2), (int)(ActualHeight * 2), 192, 192, PixelFormats.Pbgra32);
+        picture.Render((Visual)Content);
+        return Theme.Frozen(picture);
+    }
+
     public void SetCloaked(bool cloaked)
     {
         if (Handle != 0) Native.DwmSetWindowAttribute(Handle, Native.DWMWA_CLOAK, cloaked ? 1 : 0, sizeof(int));

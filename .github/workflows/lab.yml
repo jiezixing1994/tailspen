@@ -23,7 +23,7 @@ jobs:
           if (Test-Path self-check.txt) { Get-Content self-check.txt }
           if (Test-Path "$env:LOCALAPPDATA/tailspen/log.txt") { Get-Content "$env:LOCALAPPDATA/tailspen/log.txt" }
           Add-Type -AssemblyName System.Drawing
-          foreach ($n in 'keys','settings-1','settings-6','toolbar-options') {
+          foreach ($n in 'keys','settings-6','toolbar-options','tools-on-frozen-screen') {
             $i = [Drawing.Image]::FromFile("$pics\$n.png"); $b = New-Object Drawing.Bitmap $i, ([int]($i.Width*0.7)), ([int]($i.Height*0.7))
             $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
             Write-Host "PICTURE $n"; $t=[Convert]::ToBase64String($m.ToArray()); for ($k=0; $k -lt $t.Length; $k+=4000) { Write-Host ("B64 " + $t.Substring($k, [Math]::Min(4000,$t.Length-$k))) }

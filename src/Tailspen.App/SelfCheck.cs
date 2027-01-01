@@ -44,6 +44,7 @@ internal sealed class SelfCheck
         // The checks assume the starting keys and tools. The user's own settings come back afterwards.
         Settings own = app.Settings;
         bool wasTemporary = app.HasTemporarySettings;
+        app.BackToLive(); // a drawing on a frozen screen becomes the last one, and comes back too
         Action giveDrawingBack = app.HoldLastDrawing();
         string files = Directory.CreateTempSubdirectory("tailspen-check").FullName;
         app.UseSettings(new Settings
@@ -302,6 +303,7 @@ internal sealed class SelfCheck
     }
 
     private void SaveCard(string name) => Pictures.SaveAsync(Ui(() => _app.Lessons.Picture()), _pictures!, name).Wait();
+    private void SaveWindow(string name, FloatingWindow window) => Pictures.SaveAsync(Ui(window.Picture), _pictures!, name).Wait();
 
     private static void PressAlt(ushort scan)
     {
@@ -439,10 +441,10 @@ internal sealed class SelfCheck
         Int32Rect m = Whole;
         MoveTo(m.X + 30, m.Y + m.Height - 30);
         Settle();
-        Save("toolbar", new(m.X, m.Y, m.Width, 110));
+        SaveWindow("toolbar", _toolbar);
         Ui(() => { _app.Use(Tool.Arrow); _toolbar.Pose(options: true); return 0; });
         Settle();
-        Save("toolbar-options", new(m.X, m.Y, m.Width, Math.Min(620, m.Height)));
+        SaveWindow("toolbar-options", _toolbar);
         Ui(() => { _toolbar.Pose(options: false); _app.Session.SetDrawing(false, _app.Now); return 0; });
         foreach (DockEdge edge in Enum.GetValues<DockEdge>())
         {
@@ -460,7 +462,7 @@ internal sealed class SelfCheck
         }
         Ui(() => { _app.Keys.Open(welcome: true); return 0; });
         Settle();
-        Save("keys", m);
+        SaveWindow("keys", _app.Keys);
         Ui(() => { _app.Keys.Hide(); window.Close(); _app.Settings.GhostMode = true; _app.ApplySettings(); _app.Tools.Select(Tool.Pen); return 0; });
         Settle();
     }
